@@ -99,6 +99,23 @@ def report(state: RunState, deps: Deps) -> dict:
                          + (f" - {c.outcome}" if c.outcome else "") + f" ({c.issue[:100]})")
     if state.fix_commit:
         lines.append("report: push: " + ("pushed" if state.pushed else "not pushed"))
+    if state.branch_build and state.branch_build.number:
+        lines.append(f"report: branch build: #{state.branch_build.number} {state.branch_build.result or '-'} "
+                     f"({state.branch_build.image})")
+    if state.gate:
+        g = state.gate
+        lines.append(f"report: decision gate: {g.outcome} - {g.reason}")
+        for v in g.fixes:
+            lines.append(f"report:   {v.verdict}: {v.package} {v.old_version} -> {v.target_version} "
+                         f"({', '.join(v.cves)}): {v.reason}")
+        for verdict, title in (("gate-failing", "NEW CVE"), ("drift", "drift"), ("moved", "moved, reported only")):
+            items = g.new(verdict)
+            for n in items[:10]:
+                lines.append(f"report:   {title}: {n.cve} on {n.package} {n.version} - {n.cause}")
+            if len(items) > 10:
+                lines.append(f"report:   {title}: ... and {len(items) - 10} more")
+        if g.aggregate:
+            lines.append(f"report:   (raw scan, reconciliation only: {g.aggregate})")
 
     suppress = [f for f in state.findings if f.classification and "suppression candidate" in f.classification.note]
     if suppress:

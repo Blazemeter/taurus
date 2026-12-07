@@ -20,7 +20,7 @@ from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
 from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing,
-                                plan, report, review)
+                                plan, report, review, verify)
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
 REPORT = "report"
@@ -129,6 +129,10 @@ NODES = {
     "triage_review": review.triage_review,
     "apply_review": review.apply_review,
     "push_branch": review.push_branch,
+    "trigger_branch_build": verify.trigger_branch_build,
+    "wait_branch_build": verify.wait_branch_build,
+    "branch_scan": verify.branch_scan,
+    "decision_gate": verify.decision_gate,
     "recount": evidence.recount,
     REPORT: report.report,
 }
@@ -176,7 +180,14 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None):
     g.add_conditional_edges("review_fix", _next_or_recount("triage_review"), ["triage_review", "recount"])
     g.add_conditional_edges("triage_review", _next_or_recount("apply_review"), ["apply_review", "recount"])
     g.add_conditional_edges("apply_review", _next_or_recount("push_branch"), ["push_branch", "recount"])
-    g.add_conditional_edges("push_branch", _next_or_recount("recount"), ["recount"])
+    g.add_conditional_edges("push_branch", _next_or_recount("trigger_branch_build"), ["trigger_branch_build", "recount"])
+    # verification (phase 6): only after a real push; trigger and wait are separate steps so the
+    # build number is checkpointed before the long wait
+    g.add_conditional_edges("trigger_branch_build", _next_or_recount("wait_branch_build"),
+                            ["wait_branch_build", "recount"])
+    g.add_conditional_edges("wait_branch_build", _next_or_recount("branch_scan"), ["branch_scan", "recount"])
+    g.add_conditional_edges("branch_scan", _next_or_recount("decision_gate"), ["decision_gate", "recount"])
+    g.add_conditional_edges("decision_gate", _next_or_recount("recount"), ["recount"])
     # recount always runs after the evidence steps, then the report
     g.add_edge("recount", REPORT)
     g.add_edge(REPORT, END)

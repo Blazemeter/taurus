@@ -1,0 +1,356 @@
+"""Phase 6: branch build, branch scan from the console's twistcli JSON, and the decision gate."""
+import json
+import re
+
+import pytest
+
+from prisma_graph.classify import classify, count
+from prisma_graph.nodes import verify
+from prisma_graph.state import (AppliedFix, BranchBuild, Finding, FixType, Label, PlannedFix, Recipe, RunState,
+                                ScanRef, ScanStatus)
+from prisma_graph.tests.fakes import FIXTURES, FakeHttp, FakeResponse, osv
+from prisma_graph.tests.helpers import make_deps
+
+J = "https://blazect-jenkins.blazemeter.com"
+BB = f"{J}/job/taurus-branch-builder"
+SCAN = f"{J}/job/prisma-cloud-ondemand-scan"
+QUEUE = f"{J}/queue/item/55/"
+BRANCH = "CVE-fixes_2026-12-07"
+IMAGE = f"us.gcr.io/verdant-bulwark-278/taurus:{BRANCH.lower()}-700"
+URLLIB3_PATH = "/usr/local/lib/python3.12/dist-packages/urllib3-2.8.0.dist-info"
+BZT_URLLIB3 = "/root/.bzt/python-packages/3.12.3/urllib3-2.8.0.dist-info"
+
+
+def twistcli(vulns, pkgs, image_id="sha256:branch", tag=f"{BRANCH.lower()}-700"):
+    """vulns: [(cve, name, version, type, severity)], pkgs: [(type, name, version, path)]"""
+    groups = {}
+    for typ, name, version, path in pkgs:
+        groups.setdefault(typ, []).append({"name": name, "version": version, "path": path})
+    return {"results": [{"entityInfo": {
+        "id": image_id, "repoTag": {"registry": "us.gcr.io", "repo": "verdant-bulwark-278/taurus", "tag": tag},
+        "vulnerabilities": [{"cve": c, "packageName": n, "packageVersion": v, "packageType": t, "severity": s,
+                             "cvss": 7.5, "status": "fixed in 9"} for c, n, v, t, s in vulns],
+        "packages": [{"pkgsType": t, "pkgs": p} for t, p in groups.items()]}}]}
+
+
+def console(data, total=None, extra=""):
+    total = len(data["results"][0]["entityInfo"]["vulnerabilities"]) if total is None else total
+    return (f"Step 1\n{extra}\nVulnerabilities found for image {IMAGE}: total - {total}, critical - 0\n"
+            f"=====DATA{json.dumps(data)}\nFinished: SUCCESS\n")
+
+
+BASE_PKGS = [("python", "urllib3", "2.8.0", URLLIB3_PATH), ("python", "urllib3", "2.8.0", BZT_URLLIB3),
+             ("package", "libfoo", "1.0-1", "/var/lib/dpkg/status")]
+AFTER = [("python", "urllib3", "2.9.0", URLLIB3_PATH.replace("2.8.0", "2.9.0")), BASE_PKGS[1], BASE_PKGS[2]]
+
+
+def world(branch_console="", base_pkgs=BASE_PKGS, http=None, result="SUCCESS"):
+    http = http or FakeHttp()
+    http.on("GET", rf"{re.escape(SCAN)}/400/artifact/taurus\.json$",
+            FakeResponse(text=json.dumps(twistcli([], base_pkgs, "sha256:base"))))
+    http.on("POST", rf"{re.escape(BB)}/buildWithParameters\?", FakeResponse(201, headers={"Location": QUEUE}))
+    http.on("GET", r"/queue/item/55/api/json$", FakeResponse(body={"executable": {"number": 700}}))
+    http.on("GET", rf"{re.escape(BB)}/700/api/json\?", FakeResponse(body={"number": 700, "building": False,
+                                                                          "result": result}))
+    http.on("GET", rf"{re.escape(BB)}/700/consoleText$", FakeResponse(text=branch_console))
+    return http
+
+
+def row(cve="CVE-1", pkg="urllib3", ver="2.8.0", path=URLLIB3_PATH, fix="fixed in 2.9.0"):
+    f = Finding(cve_id=cve, severity="high", cvss=7.5, package=pkg, version=ver, fix_status=fix, path=path)
+    return f.model_copy(update={"classification": classify(f)})
+
+
+def fixed_state(recipe=Recipe.REQUIREMENTS_PIN, pkg="urllib3", ver="2.8.0", path=URLLIB3_PATH,
+                fix_type=FixType.PYTHON_REQUIREMENTS, target="2.9.0", findings=None):
+    group = f"{fix_type.value}|{pkg}|{ver}|{path}"
+    plan = PlannedFix(group=group, fix_type=fix_type, package=pkg, version=ver, path=path, cves=["CVE-1"],
+                      recipe=recipe, target_version=target, reason="r")
+    applied = AppliedFix(group=group, recipe=recipe, package=pkg, target_version=target, cves=["CVE-1"],
+                         outcome="applied", files=["requirements.txt"])
+    rows = findings or [row(pkg=pkg, ver=ver, path=path)]
+    rows = [r.model_copy(update={"classification": r.classification.model_copy(
+        update={"fix_type": fix_type, "pending": [], "label": None})}) if r.cve_id == "CVE-1" and r.path == path else r
+        for r in rows]
+    return RunState(fix_plan=[plan], applied=[applied], findings=rows, fix_branch=BRANCH,
+                    scan=ScanRef(image_url="blazemeter/taurus:unstable", status=ScanStatus.SUCCESS, build_number=400),
+                    branch_build=BranchBuild(number=700, image=IMAGE))
+
+
+def gate(state, http):
+    deps = make_deps(http=http)
+    state = state.model_copy(update=verify.branch_scan(state, deps))
+    out = verify.decision_gate(state, deps)
+    return out, state.model_copy(update=out)
+
+
+def verdicts(out):
+    return [v.verdict for v in out["gate"].fixes]
+
+
+# ---------------------------------------------------------------- step 14
+
+def build(state, http, allow=("jenkins_trigger",)):
+    deps = make_deps(http=http, allow=allow)
+    state = state.model_copy(update=verify.trigger_branch_build(state, deps))
+    return verify.wait_branch_build(state, deps), state
+
+
+def test_branch_build_is_guarded_and_uses_the_skill_parameters():
+    http = world()
+    with pytest.raises(Exception, match="blocked jenkins_trigger"):
+        verify.trigger_branch_build(RunState(fix_branch=BRANCH), make_deps(http=http))
+    out, triggered = build(RunState(fix_branch=BRANCH), http)
+    [post] = http.posted()
+    assert "branch_name=CVE-fixes_2026-12-07" in post and "public_docker=false" in post and "PERFORM_PRISMA_SCAN=true" in post
+    assert triggered.branch_build.queue_url == QUEUE            # checkpointed before the wait
+    assert out["branch_build"].image == IMAGE
+
+
+def test_a_resumed_wait_never_triggers_a_second_build():
+    http = world()
+    state = RunState(fix_branch=BRANCH, branch_build=BranchBuild(queue_url=QUEUE))
+    verify.wait_branch_build(state, make_deps(http=http))
+    assert http.posted() == []
+
+
+def test_a_failed_branch_build_is_a_failed_fix():
+    out, _ = build(fixed_state(), world(result="FAILURE"))
+    assert out["gate"].outcome == "failed" and "ended FAILURE" in out["stop_reason"] and BB in out["stop_reason"]
+    assert out["findings"][0].classification.label is Label.NOT_LANDED
+
+
+@pytest.mark.parametrize("result", ["ABORTED", "NOT_BUILT", "UNSTABLE"])
+def test_an_aborted_or_unstable_build_proves_nothing(result):
+    out, _ = build(fixed_state(), world(result=result))
+    assert out["gate"].outcome == "inconclusive" and "findings" not in out      # no labels, no lesson
+
+
+def test_a_branch_build_that_never_finishes_is_not_aborted():
+    http = world()
+    http.on("GET", rf"{re.escape(BB)}/700/api/json\?", FakeResponse(body={"number": 700, "building": True}))
+    out, _ = build(fixed_state(), http)
+    assert "still building" in out["stop_reason"] and "not aborted" in out["stop_reason"]
+    assert len(http.posted()) == 1
+
+
+def test_queue_cancel_timeout_and_transient_errors():
+    http = world()
+    http.on("GET", r"/queue/item/55/api/json$", FakeResponse(body={"cancelled": True}))
+    assert "cancelled" in build(fixed_state(), http)[0]["stop_reason"]
+    http = world()
+    http.on("GET", r"/queue/item/55/api/json$", FakeResponse(body={"executable": None}))
+    assert "never left the queue" in build(fixed_state(), http)[0]["stop_reason"]
+    http = world()
+    http.on("GET", rf"{re.escape(BB)}/700/api/json\?", [FakeResponse(502)] * 4 + [
+        FakeResponse(body={"number": 700, "building": False, "result": "SUCCESS"})])
+    assert build(fixed_state(), http)[0]["branch_build"].result == "SUCCESS"
+
+
+# ---------------------------------------------------------------- step 15: scan
+
+def test_real_603_excerpt_parses_and_only_the_printed_ruby_line_counts():
+    text = (FIXTURES / "branch_build_603_excerpt.txt").read_text()
+    findings, image_id, inventory, total = verify.parse_console(
+        text, "us.gcr.io/verdant-bulwark-278/taurus:cve-fixes_2026-11-11-603")
+    assert len({(f.cve_id, f.package, f.version) for f in findings}) == total == 5
+    assert any(k.startswith("json\x002.9.1") for k in inventory)
+    assert [m.group(1)[:36] for m in verify.RUBY_OK.finditer(text)] == ["ruby=3.4.12 (min 3.4.12) json=2.19.9"]
+    with pytest.raises(ValueError, match="no twistcli result for this image"):
+        verify.parse_console(text, "us.gcr.io/verdant-bulwark-278/taurus:another-1")
+
+
+def test_console_without_twistcli_json_is_an_error():
+    with pytest.raises(ValueError, match="no twistcli result"):
+        verify.parse_console("=====DATA{not json\nFinished: SUCCESS\n")
+
+
+def test_a_count_mismatch_with_the_console_total_is_a_caveat():
+    data = twistcli([("CVE-9", "libfoo", "1.0-1", "package", "high")], BASE_PKGS)
+    out = verify.branch_scan(fixed_state(), make_deps(http=world(console(data, total=2))))
+    assert out["caveats"] and "total - 2" in out["caveats"][0]
+
+
+# ---------------------------------------------------------------- check 1
+
+def test_gate_passes_when_the_fixed_copy_is_gone_and_counts_y():
+    out, final = gate(fixed_state(), world(console(twistcli([], AFTER))))
+    assert out["gate"].outcome == "passed" and verdicts(out) == ["landed"]
+    c = count((f, f.classification) for f in final.findings)
+    assert (c.fixable, c.fixed) == (1, 1)
+
+
+def test_the_bzt_second_copy_does_not_mask_a_landed_fix():
+    data = twistcli([("CVE-1", "urllib3", "2.8.0", "python", "high")], AFTER)
+    out, _ = gate(fixed_state(), world(console(data)))
+    assert out["gate"].outcome == "passed"
+
+
+def test_y_needs_every_fixable_copy_of_the_cve_fixed():
+    findings = [row(), row(path=BZT_URLLIB3)]
+    out, final = gate(fixed_state(findings=findings), world(console(twistcli([], AFTER))))
+    c = count((f, f.classification) for f in final.findings)
+    assert out["gate"].outcome == "passed" and (c.fixable, c.fixed) == (1, 0)     # still on the .bzt copy
+
+
+def test_gate_fails_when_the_fixed_copy_is_still_installed():
+    data = twistcli([("CVE-1", "urllib3", "2.8.0", "python", "high")], BASE_PKGS)
+    out, final = gate(fixed_state(), world(console(data)))
+    assert out["gate"].outcome == "failed" and verdicts(out) == ["not-landed"]
+    assert final.findings[0].classification.label is Label.NOT_LANDED
+
+
+@pytest.mark.parametrize("recipe, fix_type, old_path, new_path, pkg, ver, target", [
+    (Recipe.RUBY_VERSION_BUMP, FixType.RUBY_GEM,
+     "/usr/local/rbenv/versions/3.4.12/lib/ruby/gems/3.4.0/specifications/default",
+     "/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications/default", "json", "2.9.1", "3.4.13"),
+    (Recipe.DOTNET_SDK_BUMP, FixType.DOTNET_SDK,
+     "/usr/share/dotnet/sdk/8.0.426/DotnetTools/dotnet-format/dotnet-format.deps.json",
+     "/usr/share/dotnet/sdk/8.0.428/DotnetTools/dotnet-format/dotnet-format.deps.json",
+     "system.security.cryptography.pkcs", "8.0.1", "8.0.428"),
+])
+def test_a_root_moving_bump_that_still_ships_the_old_version_did_not_land(recipe, fix_type, old_path, new_path, pkg,
+                                                                           ver, target):
+    """Review finding 1: the old version re-appears under the new SDK / Ruby directory."""
+    typ = "gem" if pkg == "json" else "nuget"
+    data = twistcli([("CVE-1", pkg, ver, typ, "high")], [(typ, pkg, ver, new_path)])
+    state = fixed_state(recipe, pkg, ver, old_path, fix_type, target)
+    out, final = gate(state, world(console(data), base_pkgs=[(typ, pkg, ver, old_path)]))
+    assert out["gate"].outcome == "failed" and verdicts(out) == ["not-landed"]
+    c = count((f, f.classification) for f in final.findings)
+    assert c.fixed == 0
+
+
+def test_ruby_only_fix_is_a_runtime_patch_not_a_pr():
+    path = "/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications/default"
+    data = twistcli([("CVE-1", "json", "2.9.1", "gem", "high")], [("gem", "json", "2.9.1", path)])
+    state = fixed_state(Recipe.RUBY_GEM_INSTALL, "json", "2.9.1", path, FixType.RUBY_GEM, "2.19.9")
+    text = console(data, extra='#21 [runtimes 5/6] RUN ruby -e \'puts "Ruby CVE check OK: x"\'\n'
+                               "#21 5.471 Ruby CVE check OK: ruby=3.4.13 json=2.19.9 resolv=0.7.2")
+    out, final = gate(state, world(text, base_pkgs=[("gem", "json", "2.9.1", path)]))
+    assert out["gate"].outcome == "runtime-patch-only" and out["no_pr_note"].startswith("runtime patch verified for json")
+    assert final.findings[0].classification.label is Label.RUNTIME_PATCHED
+
+
+def test_the_echoed_ruby_source_or_another_version_is_not_proof():
+    path = "/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications/default"
+    data = twistcli([("CVE-1", "json", "2.9.1", "gem", "high")], [("gem", "json", "2.9.1", path)])
+    state = fixed_state(Recipe.RUBY_GEM_INSTALL, "json", "2.9.1", path, FixType.RUBY_GEM, "2.19.9")
+    for extra in ('#21 [runtimes 5/6] RUN ruby -e \'puts "Ruby CVE check OK: json=2.19.9"\'',
+                  "#21 5.471 Ruby CVE check OK: ruby=3.4.13 json=2.19.8"):
+        out, _ = gate(state, world(console(data, extra=extra), base_pkgs=[("gem", "json", "2.9.1", path)]))
+        assert out["gate"].outcome == "failed" and verdicts(out) == ["not-landed"], extra
+
+
+# ---------------------------------------------------------------- check 2
+
+def new_cve(out):
+    return [(n.cve, n.verdict) for n in out["gate"].new_cves]
+
+
+def test_a_new_cve_on_an_edited_package_fails_the_gate():
+    data = twistcli([("CVE-NEW", "urllib3", "2.9.0", "python", "high")], AFTER)
+    out, _ = gate(fixed_state(), world(console(data)))
+    assert out["gate"].outcome == "failed" and new_cve(out) == [("CVE-NEW", "gate-failing")]
+    assert "edited by this run" in out["gate"].new_cves[0].cause
+
+
+def test_a_new_cve_on_an_unchanged_copy_is_reported_only():
+    """Review finding 3: a feed update on the untouched .bzt copy is not the edit's fault."""
+    data = twistcli([("PRISMA-2026-1", "urllib3", "2.8.0", "python", "high")], AFTER)
+    out, _ = gate(fixed_state(), world(console(data)))
+    assert out["gate"].outcome == "passed" and new_cve(out) == [("PRISMA-2026-1", "moved")]
+
+
+def test_scanner_drift_is_not_gate_failing():
+    data = twistcli([("CVE-NEW", "urllib3", "2.9.0", "python", "high")], AFTER)
+    http = osv(world(console(data)), {("urllib3", "2.8.0"): [{"id": "GHSA-x", "aliases": ["CVE-NEW"]}]})
+    out, _ = gate(fixed_state(), http)
+    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-NEW", "drift")]
+
+
+def test_os_drift_through_the_ubuntu_feed():
+    state = fixed_state(Recipe.OS_ONLY_UPGRADE, "libfoo", "1.0-1", "/var/lib/dpkg/status", FixType.OS_PACKAGE, "1.0-2")
+    data = twistcli([("CVE-OS", "libfoo", "1.0-2", "package", "high")],
+                    [("package", "libfoo", "1.0-2", "/var/lib/dpkg/status")] + BASE_PKGS[:2])
+    http = world(console(data))
+    http.on("GET", r"ubuntu\.com/security/cves/CVE-OS\.json$", FakeResponse(body={"packages": [
+        {"name": "libfoo", "statuses": [{"release_codename": "noble", "status": "needed", "description": ""}]}]}))
+    out, _ = gate(state, http)
+    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-OS", "drift")]
+
+
+def test_only_the_overridden_npm_tree_is_in_scope():
+    """Review finding 4: an override on Newman does not put Mocha's tree in scope."""
+    newman = "/root/.bzt/newman/node_modules/lodash"
+    state = fixed_state(Recipe.NPM_OVERRIDE, "lodash", "4.18.0", newman, FixType.NPM_OVERRIDE_NEWMAN, "4.18.2")
+    data = twistcli([("CVE-M", "glob", "10.5.1", "nodejs", "high"), ("CVE-N", "qs", "6.16.1", "nodejs", "high")],
+                    [("nodejs", "lodash", "4.18.2", newman),
+                     ("nodejs", "glob", "10.5.1", "/root/.bzt/selenium-taurus/mocha/node_modules/glob"),
+                     ("nodejs", "qs", "6.16.1", "/root/.bzt/newman/node_modules/qs")])
+    base = [("nodejs", "lodash", "4.18.0", newman),
+            ("nodejs", "glob", "10.5.0", "/root/.bzt/selenium-taurus/mocha/node_modules/glob"),
+            ("nodejs", "qs", "6.16.0", "/root/.bzt/newman/node_modules/qs")]
+    out, _ = gate(state, world(console(data), base_pkgs=base))
+    assert dict(new_cve(out)) == {"CVE-M": "moved", "CVE-N": "gate-failing"}
+
+
+def test_a_new_cve_inside_a_new_sdk_tree_fails_the_gate():
+    """Review finding 5: a .NET bump re-resolves the whole SDK tree."""
+    old = "/usr/share/dotnet/sdk/8.0.426/x.deps.json"
+    state = fixed_state(Recipe.DOTNET_SDK_BUMP, "system.text.json", "8.0.1", old, FixType.DOTNET_SDK, "8.0.428")
+    data = twistcli([("CVE-D", "newlib", "9.0.0", "nuget", "high")],
+                    [("nuget", "newlib", "9.0.0", "/usr/share/dotnet/sdk/8.0.428/y.deps.json")])
+    out, _ = gate(state, world(console(data), base_pkgs=[("nuget", "system.text.json", "8.0.1", old),
+                                                          ("nuget", "newlib", "8.9.0", old)]))
+    assert ("CVE-D", "gate-failing") in new_cve(out)
+
+
+def test_a_newly_installed_package_outside_every_edited_tree_is_reported_only():
+    data = twistcli([("CVE-N", "brandnew", "1.0", "package", "medium")],
+                    AFTER + [("package", "brandnew", "1.0", "/var/lib/dpkg/status")])
+    out, _ = gate(fixed_state(), world(console(data)))
+    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-N", "moved")]
+
+
+def test_a_newly_installed_package_inside_an_edited_tree_fails_the_gate():
+    path = "/usr/local/lib/python3.12/dist-packages/brandnew-1.0.dist-info"
+    data = twistcli([("CVE-N", "brandnew", "1.0", "python", "medium")], AFTER + [("python", "brandnew", "1.0", path)])
+    out, _ = gate(fixed_state(), world(console(data)))
+    assert out["gate"].outcome == "failed" and new_cve(out) == [("CVE-N", "gate-failing")]
+
+
+# ---------------------------------------------------------------- Y and labels
+
+def test_a_failed_gate_counts_no_y_even_for_fixes_that_are_gone():
+    data = twistcli([("CVE-NEW", "urllib3", "2.9.0", "python", "high")], AFTER)
+    out, final = gate(fixed_state(), world(console(data)))
+    assert out["gate"].outcome == "failed" and verdicts(out) == ["landed"]
+    assert count((f, f.classification) for f in final.findings).fixed == 0
+
+
+def test_only_the_planned_rows_get_marked():
+    """Review finding 8c: a rebuild-clearable row on the same package is not touched."""
+    other = row(cve="CVE-R")
+    other = other.model_copy(update={"classification": other.classification.model_copy(
+        update={"label": Label.REBUILD_CLEARABLE, "fix_type": FixType.PYTHON_REQUIREMENTS, "pending": []})})
+    out, final = gate(fixed_state(findings=[row(), other]), world(console(twistcli([], AFTER))))
+    labels = {f.cve_id: (f.classification.label, f.classification.fixed) for f in final.findings}
+    assert labels == {"CVE-1": (None, True), "CVE-R": (Label.REBUILD_CLEARABLE, False)}
+
+
+def test_a_missing_baseline_inventory_is_an_error():
+    http = world(console(twistcli([], AFTER)))
+    http.on("GET", rf"{re.escape(SCAN)}/400/artifact/taurus\.json$", FakeResponse(404))
+    with pytest.raises(ValueError, match="no taurus.json inventory"):
+        gate(fixed_state(), http)
+
+
+def test_the_report_shows_every_section_of_the_gate():
+    from prisma_graph.nodes.report import report
+    data = twistcli([("PRISMA-2026-1", "urllib3", "2.8.0", "python", "high")], AFTER)
+    _, final = gate(fixed_state(), world(console(data)))
+    lines = report(final, make_deps())["log"]
+    assert any(l.startswith("report: decision gate: passed") for l in lines)
+    assert any(l.startswith("report:   landed: urllib3 2.8.0 -> 2.9.0") for l in lines)
+    assert any(l.startswith("report:   moved, reported only: PRISMA-2026-1") for l in lines)

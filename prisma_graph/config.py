@@ -79,6 +79,14 @@ class FixesConfig:
 
 
 @dataclass(frozen=True)
+class VerifyConfig:
+    build_params: Dict[str, str]       # taurus-branch-builder parameters besides branch_name
+    image_repo: str                    # where the branch builder pushes: <repo>:<branch lower>-<build>
+    build_poll_s: int
+    build_timeout_s: int               # give up waiting (the build is never aborted)
+
+
+@dataclass(frozen=True)
 class BaselineConfig:
     max_age_hours: int        # a baseline scan older than this is re-run (CVE feeds update daily)
 
@@ -95,6 +103,7 @@ class Config:
     baseline: BaselineConfig
     evidence: EvidenceConfig
     fixes: FixesConfig
+    verify: VerifyConfig
 
     def model_for(self, node: str) -> ModelSpec:
         """The model configured for a node, falling back to default_model."""
@@ -141,6 +150,7 @@ def load_config(path: Optional[Path] = None) -> Config:
         baseline=BaselineConfig(**raw["baseline"]),
         evidence=EvidenceConfig(**raw["evidence"]),
         fixes=FixesConfig(**raw["fixes"]),
+        verify=VerifyConfig(**raw["verify"]),
     )
 
 

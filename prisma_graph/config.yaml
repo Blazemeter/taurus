@@ -61,3 +61,15 @@ fixes:
   edit_agent_max_turns: 25
   diff_budget_lines: 400
   review_diff_budget_lines: 60
+
+verify:
+  # SKILL.md step 14: integration on, internal GCR push (needed for the scan), never public
+  build_params:
+    run_integration: "true"
+    push_docker: "true"
+    public_docker: "false"
+    publish_internal_python: "false"
+    PERFORM_PRISMA_SCAN: "true"
+  image_repo: us.gcr.io/verdant-bulwark-278/taurus
+  build_poll_s: 30
+  build_timeout_s: 5400

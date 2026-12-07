@@ -32,6 +32,7 @@ def test_node_overrides(tmp_path):
         "evidence: {npm_tool_dirs: {}, npm_simulation_timeout_s: 1, ubuntu_feed_workers: 1, ubuntu_feed_budget_s: 1}\n"
         "fixes: {branch_prefix: b, base: origin/master, test_command: [t], coverage_command: [c], coverage_report: [r],"
         " test_timeout_s: 1, edit_agent_max_turns: 1, diff_budget_lines: 1, review_diff_budget_lines: 1}\n"
+        "verify: {build_params: {}, image_repo: r, build_poll_s: 1, build_timeout_s: 1}\n"
     )
     cfg = load_config(path)
     assert cfg.model_for("a").model == "openai:x"
@@ -66,6 +67,7 @@ def _write_config(tmp_path, head):
         "evidence: {npm_tool_dirs: {}, npm_simulation_timeout_s: 1, ubuntu_feed_workers: 1, ubuntu_feed_budget_s: 1}\n"
         "fixes: {branch_prefix: b, base: origin/master, test_command: [t], coverage_command: [c], coverage_report: [r],"
         " test_timeout_s: 1, edit_agent_max_turns: 1, diff_budget_lines: 1, review_diff_budget_lines: 1}\n"
+        "verify: {build_params: {}, image_repo: r, build_poll_s: 1, build_timeout_s: 1}\n"
     )
     return load_config(path)
 

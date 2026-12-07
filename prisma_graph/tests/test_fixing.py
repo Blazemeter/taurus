@@ -429,3 +429,38 @@ def test_full_run_amends_an_accepted_review_change_before_the_push(repo):
     assert final.stop_reason == f"dry-run: blocked git_push ({final.fix_branch} -> origin)" and not final.pushed
     assert any(l.startswith("report:   r1 [minor] requirements.txt: change - applied") for l in final.log)
     assert "report: push: not pushed" in final.log
+
+
+def test_full_run_with_push_and_branch_build_verifies_the_fix(repo):
+    import json as _json
+    import re as _re
+    from prisma_graph.tests.fakes import FakeResponse, artifacts, sample_csv, scan_build, world
+    from prisma_graph.tests.helpers import run_graph
+    from prisma_graph.tests.test_verify import BB, QUEUE, console, twistcli
+    path = "/usr/local/lib/python3.12/dist-packages/urllib3-2.8.0.dist-info"
+    header = sample_csv().splitlines()[0]
+    row = ('blazemeter/taurus,unstable,sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd,'
+           f'Ubuntu 24.04.5 LTS,CVE-2026-777,1,high,urllib3,2.8.0,7.5,fixed in 2.9.0,,,01-Dec-2026 10:00:00 UTC,{path}')
+    http = artifacts(world(scans=[scan_build(391, "2026-12-03T23:34:12Z")]), 391, csv=f"{header}\n{row}\n",
+                     json_text=_json.dumps(twistcli([], [("python", "urllib3", "2.8.0", path)], "sha256:base")))
+    http.on("POST", rf"{_re.escape(BB)}/buildWithParameters\?", FakeResponse(201, headers={"Location": QUEUE}))
+    http.on("GET", r"/queue/item/55/api/json$", FakeResponse(body={"executable": {"number": 700}}))
+    http.on("GET", rf"{_re.escape(BB)}/700/api/json\?", FakeResponse(body={"number": 700, "building": False,
+                                                                           "result": "SUCCESS"}))
+    http.on("GET", rf"{_re.escape(BB)}/700/consoleText$",
+            FakeResponse(text=console(twistcli([], [("python", "urllib3", "2.9.0", path.replace("2.8.0", "2.9.0"))],
+                                               tag="cve-fixes_2026-12-04-700"))
+                         .replace("taurus:cve-fixes_2026-12-07-700", "taurus:cve-fixes_2026-12-04-700")))
+    llm = FakeLLM({"plan_fixes": {"decisions": [{"group": "g1", "action": "apply", "recipe": "requirements-pin",
+                                                 "target_version": "2.9.0", "reason": "patch bump"}]},
+                   "review_fix": [AIMessage(content='{"comments": []}')]})
+    shell = Shell({"python3 -m nose2": lambda cmd, cwd: (0, "OK\n")})
+    deps = make_deps(http=http, run=shell, llm=llm, allow=["git_push", "jenkins_trigger"])
+    deps.repo_root = repo
+    final, _ = run_graph(deps)
+
+    assert final.stop_reason is None and final.pushed and final.gate.outcome == "passed"
+    assert f"refs/heads/{final.fix_branch}" in git(repo, "ls-remote", "origin")
+    assert final.counts.fixed == 1 and final.counts.fixable == 1
+    assert "report: Fixable in taurus, this run: 1 detected -> 1 fixed" in final.log
+    assert any(l.startswith("report: decision gate: passed") for l in final.log)

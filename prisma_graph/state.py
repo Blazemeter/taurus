@@ -145,6 +145,7 @@ class Classification(BaseModel):
     note: str = ""
     evidence: List[Evidence] = Field(default_factory=list)
     binaries: List[str] = Field(default_factory=list)   # OS rows: the binaries a fix must upgrade
+    fixed: bool = False      # Y: a change made this run, verified gone in the branch scan (phase 6)
 
 
 class Finding(BaseModel):
@@ -214,6 +215,52 @@ class ReviewComment(BaseModel):
     outcome: str = ""            # what happened when a "change" was applied
 
 
+class BranchBuild(BaseModel):
+    """The taurus-branch-builder build of the fix branch (SKILL.md step 14)."""
+    queue_url: Optional[str] = None
+    number: Optional[int] = None
+    result: Optional[str] = None
+    console_url: Optional[str] = None
+    image: Optional[str] = None
+
+
+class FixVerdict(BaseModel):
+    """Check 1 for one applied fix."""
+    group: str
+    recipe: Recipe
+    package: str
+    old_version: str
+    target_version: str
+    cves: List[str]
+    verdict: Literal["landed", "not-landed", "runtime-patched"]
+    reason: str
+
+
+class NewCve(BaseModel):
+    """A CVE on the branch that was not flagged on that package at baseline."""
+    cve: str
+    package: str
+    version: str
+    paths: List[str]
+    cause: str                    # which edit or tree brings it in, or why it is not attributed to one
+    verdict: Literal["gate-failing", "drift", "moved"]
+
+
+class GateResult(BaseModel):
+    """SKILL.md step 15's per-package decision gate."""
+    outcome: Literal["passed", "failed", "runtime-patch-only", "inconclusive"]
+    fixes: List[FixVerdict] = Field(default_factory=list)
+    new_cves: List[NewCve] = Field(default_factory=list)
+    aggregate: str = ""
+    reason: str = ""
+
+    def of(self, verdict: str) -> List[FixVerdict]:
+        return [f for f in self.fixes if f.verdict == verdict]
+
+    def new(self, verdict: str) -> List[NewCve]:
+        return [n for n in self.new_cves if n.verdict == verdict]
+
+
 class Counts(BaseModel):
     """Distinct-CVE counts for reporting (SKILL.md step 5). A CVE with any X occurrence counts
     in X; Z holds CVEs with no X occurrence, so X and Z partition the distinct CVEs (the raw
@@ -259,6 +306,13 @@ class RunState(BaseModel):
     review: List[ReviewComment] = Field(default_factory=list)
     review_note: str = ""                     # for the PR body: which reviewer ran, or why none did
     pushed: bool = False
+
+    # verification (phase 6)
+    branch_build: Optional[BranchBuild] = None
+    branch_findings: List[Finding] = Field(default_factory=list)
+    branch_inventory: Dict[str, List[str]] = Field(default_factory=dict)   # "name\x00version" -> paths
+    ruby_check: str = ""        # the printed `Ruby CVE check OK: ...` line of the branch build, if any
+    gate: Optional[GateResult] = None
 
     # reporting and delivery (later phases)
     counts: Optional[Counts] = None
