@@ -41,3 +41,38 @@ def get_chat_model(config: Config, node: str) -> BaseChatModel:
     spec = config.model_for(node)
     provider, name = split_model(spec.model)
     return init_chat_model(name, model_provider=provider, **build_kwargs(spec))
+
+
+def _json_from_text(text: str) -> dict:
+    """The JSON object in a model's text answer (bare, or inside a ```json fence)."""
+    import json
+    import re
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    raw = fenced.group(1) if fenced else text[text.find("{"): text.rfind("}") + 1]
+    return json.loads(raw)
+
+
+def structured(model, schema, messages):
+    """Ask `model` for an answer matching the pydantic `schema`.
+
+    Uses the provider's native structured output when it has one; otherwise (or if that
+    fails) asks for plain JSON and validates it. Either way the result is validated against
+    `schema`, so a model that answers badly raises instead of being trusted.
+    """
+    errors = []
+    for kwargs in ({"method": "json_schema"}, {}):     # provider-native JSON schema first, then tool calling
+        try:
+            result = model.with_structured_output(schema, **kwargs).invoke(messages)
+            return result if isinstance(result, schema) else schema.model_validate(result)
+        except Exception as exc:  # noqa: BLE001 - e.g. a provider 400 for this method: try the next one
+            errors.append(f"{kwargs or 'default'}: {type(exc).__name__}: {exc}"[:200])
+    import json
+    try:
+        reply = model.invoke(list(messages) + [(
+            "human", "Answer with one JSON object only, matching this JSON schema:\n"
+                     + json.dumps(schema.model_json_schema()))])
+        content = reply.content if isinstance(reply.content, str) else "".join(
+            part.get("text", "") for part in reply.content if isinstance(part, dict))
+        return schema.model_validate(_json_from_text(content))
+    except Exception as exc:  # noqa: BLE001 - report every attempt, not only the last one
+        raise ValueError(f"no valid structured answer ({'; '.join(errors)}; text: {type(exc).__name__}: {exc})") from exc

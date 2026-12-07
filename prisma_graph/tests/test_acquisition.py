@@ -1,6 +1,6 @@
 """Steps 1-4 end to end against a fake Jenkins + Docker Hub (see fakes.py)."""
 from prisma_graph.state import Freshness, ScanStatus
-from prisma_graph.tests.fakes import (NEW_CONFIG, NEW_MANIFEST, OLD_CONFIG, FakeClock, FakeResponse,
+from prisma_graph.tests.fakes import (NEW_CONFIG, NEW_MANIFEST, OLD_CONFIG, FakeClock, FakeLLM, FakeResponse,
                                       artifacts, ms, sample_csv, sample_json, scan_build, scan_status, world)
 from prisma_graph.tests.helpers import NOW, make_deps, run_graph
 
@@ -15,9 +15,12 @@ def _queue(http, number=400, waits=0):
     return http
 
 
+NO_PLAN = FakeLLM({"plan_fixes": {"decisions": []}})     # the plan step answers nothing: rows stay inconclusive
+
+
 def test_valid_scan_is_reused_fresh_and_matched_to_its_master_build():
     http = artifacts(world(scans=[VALID_SCAN]), 391, csv=sample_csv())
-    final, _ = run_graph(make_deps(http=http))
+    final, _ = run_graph(make_deps(http=http, llm=NO_PLAN))
 
     assert final.stop_reason is None and final.caveats == []
     assert final.scan.build_number == 391 and final.scan_valid
@@ -302,7 +305,7 @@ def test_empty_csv_falls_back_to_json():
 
 def test_missing_created_is_one_caveat():
     http = artifacts(world(scans=[VALID_SCAN], created=None), 391, csv=sample_csv())
-    final, _ = run_graph(make_deps(http=http))
+    final, _ = run_graph(make_deps(http=http, llm=NO_PLAN))
     assert final.freshness is Freshness.FRESH and final.master_build is None
     assert len(final.caveats) == 1 and "master build unknown" in final.caveats[0]
 

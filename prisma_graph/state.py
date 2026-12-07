@@ -9,7 +9,7 @@ from __future__ import annotations
 import operator
 from datetime import datetime
 from enum import Enum
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -144,6 +144,7 @@ class Classification(BaseModel):
     pending: List[Pending] = Field(default_factory=list)
     note: str = ""
     evidence: List[Evidence] = Field(default_factory=list)
+    binaries: List[str] = Field(default_factory=list)   # OS rows: the binaries a fix must upgrade
 
 
 class Finding(BaseModel):
@@ -159,6 +160,46 @@ class Finding(BaseModel):
     path: str = ""
     raw: dict = Field(default_factory=dict)
     classification: Optional[Classification] = None
+
+
+class Recipe(str, Enum):
+    """How a planned fix is applied (phase 4b). Each fits only some fix types (see classify.RECIPES_FOR)."""
+    REQUIREMENTS_PIN = "requirements-pin"          # bump or add an == pin in requirements.txt
+    SETUPTOOLS_PIN = "setuptools-pin-bump"         # move the setuptools== pin (vendored deps)
+    PIP_CONSTRAINT = "pip-constraint"              # PipInstaller.pip_constraints (bzt -install-tools copy)
+    NPM_OVERRIDE = "npm-override"                  # Newman / Mocha overrides block in the Dockerfile
+    NPM_DIRECT_BUMP = "npm-direct-bump"            # PACKAGE_NAME constant in bzt/modules/javascript.py
+    OS_ONLY_UPGRADE = "os-only-upgrade"            # the unpinned --only-upgrade list
+    DOTNET_SDK_BUMP = "dotnet-sdk-bump"            # ARG DOTNET_SDK_VERSION / ASPNET_MIN / SHA512
+    RUBY_VERSION_BUMP = "ruby-version-bump"        # ARG RUBY_VERSION
+    RUBY_GEM_INSTALL = "ruby-gem-install"          # gem install -v + the runtime assertion
+    JARTOOL_BUMP = "jartool-bump"                  # JarTool VERSION / REMOTE_PATH
+
+
+class PlannedFix(BaseModel):
+    """One package-level fix the plan step decided to apply."""
+    group: str
+    fix_type: FixType
+    package: str
+    version: str
+    path: str
+    cves: List[str]
+    recipe: Recipe
+    target_version: str
+    reason: str
+    lesson: Optional[str] = None
+
+
+class AppliedFix(BaseModel):
+    """What happened to one planned fix in the worktree."""
+    group: str
+    recipe: Recipe
+    package: str
+    target_version: str
+    cves: List[str]
+    outcome: Literal["applied", "failed"]
+    files: List[str] = Field(default_factory=list)
+    detail: str = ""
 
 
 class Counts(BaseModel):
@@ -193,6 +234,14 @@ class RunState(BaseModel):
     rebaselined: bool = False
     master_build: Optional[MasterBuild] = None
     findings: List[Finding] = Field(default_factory=list)
+
+    # fixing (phase 4)
+    fix_plan: List[PlannedFix] = Field(default_factory=list)
+    worktree: Optional[str] = None
+    applied: List[AppliedFix] = Field(default_factory=list)
+    tests_passed: Optional[bool] = None
+    coverage: Optional[str] = None            # "base X% -> branch Y%" or why the gate was skipped
+    fix_commit: Optional[str] = None
 
     # reporting and delivery (later phases)
     counts: Optional[Counts] = None

@@ -19,7 +19,8 @@ from langgraph.graph import END, START, StateGraph
 from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
-from prisma_graph.nodes import acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, report
+from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing,
+                                plan, report)
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
 REPORT = "report"
@@ -71,6 +72,24 @@ def _stop_on_error(name: str, fn):
     return run
 
 
+def route_after_plan(state: RunState) -> str:
+    if _stopped(state):
+        return "recount"
+    return "prepare_branch" if fixing.has_plan(state) else "recount"
+
+
+def route_after_apply(state: RunState) -> str:
+    if _stopped(state):
+        return "recount"
+    return "unit_tests" if fixing.any_applied(state) else "recount"
+
+
+def _next_or_recount(target: str):
+    def route(state: RunState) -> str:
+        return "recount" if _stopped(state) else target
+    return route
+
+
 def _next_or_report(target: str):
     def route(state: RunState) -> str:
         return REPORT if _stopped(state) else target
@@ -92,6 +111,12 @@ NODES = {
     "dotnet_servicing": evidence_runtime.dotnet_servicing,
     "npm_python_evidence": evidence.npm_python_evidence,
     "os_r_gate": evidence_ubuntu.os_r_gate,
+    "plan_fixes": plan.plan_fixes,
+    "prepare_branch": fixing.prepare_branch,
+    "apply_fixes": fixing.apply_fixes,
+    "unit_tests": fixing.unit_tests,
+    "coverage_gate": fixing.coverage_gate,
+    "commit_fix": fixing.commit_fix,
     "recount": evidence.recount,
     REPORT: report.report,
 }
@@ -122,9 +147,18 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None):
     # evidence: the re-checks that can promote a row to fixable run first, the gates that
     # judge fixable rows (rebuild-clearable or not) run after them
     chain = ["classify_findings", "osv_recheck", "ubuntu_feed_recheck", "nodejs_upstream", "dotnet_servicing",
-             "npm_python_evidence", "os_r_gate", "recount"]
+             "npm_python_evidence", "os_r_gate", "plan_fixes"]
     for here, nxt in zip(chain, chain[1:]):
         g.add_conditional_edges(here, _next_or_report(nxt), [nxt, REPORT])
+
+    # fixing (phase 4): only when the plan has something to apply; every exit goes through recount,
+    # so the report's counts include what the fixing steps decided (rejected, not applied, ...)
+    g.add_conditional_edges("plan_fixes", route_after_plan, ["prepare_branch", "recount"])
+    g.add_conditional_edges("prepare_branch", _next_or_recount("apply_fixes"), ["apply_fixes", "recount"])
+    g.add_conditional_edges("apply_fixes", route_after_apply, ["unit_tests", "recount"])
+    g.add_conditional_edges("unit_tests", _next_or_recount("coverage_gate"), ["coverage_gate", "recount"])
+    g.add_conditional_edges("coverage_gate", _next_or_recount("commit_fix"), ["commit_fix", "recount"])
+    g.add_conditional_edges("commit_fix", _next_or_recount("recount"), ["recount"])
     # recount always runs after the evidence steps, then the report
     g.add_edge("recount", REPORT)
     g.add_edge(REPORT, END)

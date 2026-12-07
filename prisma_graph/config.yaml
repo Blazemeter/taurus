@@ -11,10 +11,10 @@
 #       base_url: http://localhost:8000/v1
 #       api_key_env: LOCAL_LLM_API_KEY   # name of the env var holding the key
 #
-# Nodes not listed use default_model. `temperature` applies to every node unless the
-# node sets its own; remove it (or set a node's to null) for models that reject it.
+# Nodes not listed use default_model. No temperature is sent unless set: some models reject
+# it (claude-opus-5-5 returns 400 "`temperature` is deprecated for this model"). Set a global
+# `temperature:` or a node's own for models that accept it.
 default_model: anthropic:claude-opus-5-5
-temperature: 0
 nodes: {}
 
 jenkins:
@@ -44,3 +44,14 @@ evidence:
   npm_simulation_timeout_s: 300
   ubuntu_feed_workers: 4
   ubuntu_feed_budget_s: 600
+
+fixes:
+  branch_prefix: CVE-fixes
+  base: origin/master
+  # run in the fix worktree with the python that has taurus's requirements installed
+  test_command: [python3, -m, nose2, -s, tests/unit]
+  coverage_command: [python3, -m, coverage, run, --source=bzt, -m, nose2, -s, tests/unit]
+  coverage_report: [python3, -m, coverage, report, --precision=2]   # codecov fails on any drop: compare to 0.01%
+  test_timeout_s: 3600
+  edit_agent_max_turns: 25
+  diff_budget_lines: 400

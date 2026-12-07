@@ -164,7 +164,8 @@ class _OsGate:
                 return resolve(f, kind, "needs-fix",
                                f"{', '.join(still)} come from ubuntu:24.04 at {', '.join(base_stale[b] for b in still)} "
                                f"(below {fixed}) and no unpinned install upgrades them: add to the --only-upgrade list",
-                               [f"docker run ubuntu:24.04 dpkg-query; master #{self.build.number} log"])
+                               [f"docker run ubuntu:24.04 dpkg-query; master #{self.build.number} log"],
+                               binaries=still)
         base_fresh = [b for b in base if b not in base_stale]
 
         start, details, src = self.build.started_at, [], [f"master #{self.build.number} log"]

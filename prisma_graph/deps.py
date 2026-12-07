@@ -15,6 +15,7 @@ from typing import Callable, Optional
 from prisma_graph.clients import JenkinsClient, RegistryClient, WebClient
 from prisma_graph.config import Config, Credentials
 from prisma_graph.guard import WriteGuard
+from prisma_graph.llm import get_chat_model
 
 
 def _utcnow() -> datetime:
@@ -44,6 +45,8 @@ class Deps:
     repo_root: Path = field(default_factory=_repo_root)   # the taurus checkout the run reads files from
     scratch_dir: Path = field(default_factory=lambda: _scratch())   # caches; outside the git tree
     run: Callable[..., subprocess.CompletedProcess] = field(default=subprocess.run)
+    # the chat model for a node name (prisma_graph.llm, per config.yaml); tests inject a fake
+    llm: Optional[Callable[[str], object]] = None
     sleep: Callable[[float], None] = field(default=time.sleep)
     now: Callable[[], datetime] = field(default=_utcnow)
 
@@ -54,7 +57,7 @@ class Deps:
 def build_deps(config: Config, credentials: Credentials, guard: WriteGuard, http=None,
                sleep: Callable[[float], None] = time.sleep, now: Callable[[], datetime] = _utcnow,
                repo_root: Optional[Path] = None, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-               scratch_dir: Optional[Path] = None) -> Deps:
+               scratch_dir: Optional[Path] = None, llm: Optional[Callable[[str], object]] = None) -> Deps:
     """Deps with real clients. `http` defaults to a requests.Session."""
     if http is None:
         import requests
@@ -69,6 +72,7 @@ def build_deps(config: Config, credentials: Credentials, guard: WriteGuard, http
         repo_root=repo_root or _repo_root(),
         scratch_dir=scratch_dir or _scratch(),
         run=run,
+        llm=llm or (lambda node: get_chat_model(config, node)),
         sleep=sleep,
         now=now,
     )

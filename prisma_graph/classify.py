@@ -15,7 +15,7 @@ import re
 from collections import Counter
 from typing import Iterable, List, Optional, Tuple
 
-from prisma_graph.state import (Bucket, Classification, Counts, Finding, FixType, Label, Pending)
+from prisma_graph.state import (Bucket, Classification, Counts, Finding, FixType, Label, Pending, Recipe)
 
 
 # ----------------------------------------------------------------------------- parsing
@@ -50,6 +50,26 @@ DISTRO_PIP = "/usr/lib/python3/dist-packages/pip-"
 JVM = "/usr/lib/jvm/"
 DOTNET_SDK = "/usr/share/dotnet/sdk/"
 JMETER_PLUGINS_MANAGER = re.compile(r"^/tmp/jmeter-plugins-manager-[^/]*\.jar")
+
+# which recipes may fix which fix type (the plan step's answers are checked against this)
+RECIPES_FOR = {
+    FixType.PYTHON_REQUIREMENTS: {Recipe.REQUIREMENTS_PIN},
+    FixType.PYTHON_SETUPTOOLS_VENDORED: {Recipe.SETUPTOOLS_PIN},
+    FixType.PYTHON_BZT_TOOLS: {Recipe.PIP_CONSTRAINT},
+    FixType.PYTHON_DISTRO: {Recipe.OS_ONLY_UPGRADE},
+    FixType.NPM_OVERRIDE_NEWMAN: {Recipe.NPM_OVERRIDE},
+    FixType.NPM_OVERRIDE_MOCHA: {Recipe.NPM_OVERRIDE},
+    FixType.NPM_DIRECT: {Recipe.NPM_DIRECT_BUMP},
+    FixType.OS_PACKAGE: {Recipe.OS_ONLY_UPGRADE},
+    FixType.DOTNET_SDK: {Recipe.DOTNET_SDK_BUMP},
+    FixType.RUBY_GEM: {Recipe.RUBY_VERSION_BUMP, Recipe.RUBY_GEM_INSTALL},
+    FixType.JARTOOL: {Recipe.JARTOOL_BUMP},
+    FixType.NPM_INTERNAL: set(),          # never patched in place: R or upstream-not-bundled
+}
+
+# labels the plan step may give a fixable package it decides NOT to fix this run
+DEFER_LABELS = {Label.MAJOR_JUMP, Label.SETUPTOOLS_PIN, Label.RUNTIME_PATCHED, Label.LOW_VALUE,
+                Label.UPSTREAM_NOT_BUNDLED, Label.INCONCLUSIVE}
 
 # category-3 path rows that the category-4 gate must check before any fix
 # (SKILL.md category 4 "Evidence required per source": apt incl. distro Python, npm-internal,

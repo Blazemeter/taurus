@@ -1,0 +1,108 @@
+"""Git operations for the fix branch (SKILL.md step 8) and the diff guard.
+
+All local: fetch, branch, worktree, diff, commit. Pushing is phase 5 and goes through the
+write guard. Commands run through `deps.run` as argument lists (no shell).
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+from pathlib import Path
+from typing import List, Optional, Sequence
+
+SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}"
+                    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+
+
+class GitError(RuntimeError):
+    pass
+
+
+def git(run, cwd: Path, *args: str, check: bool = True, timeout: int = 300) -> str:
+    proc = run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=timeout, check=False)
+    if check and proc.returncode != 0:
+        raise GitError(f"git {' '.join(args)} failed (exit {proc.returncode}): {(proc.stderr or proc.stdout or '')[-300:]}")
+    return proc.stdout or ""
+
+
+def branch_exists(run, repo: Path, name: str) -> bool:
+    """On origin (a fresh CI pod has no local branches) or locally (a repeat local run).
+    `ls-remote --exit-code` exits 2 when the ref is absent; any other failure (network, auth)
+    is an error, never "absent" - that would reuse a name already on origin."""
+    remote = run(["git", "ls-remote", "--exit-code", "--heads", "origin", name], cwd=str(repo),
+                 capture_output=True, text=True, timeout=120, check=False)
+    if remote.returncode not in (0, 2):
+        raise GitError(f"git ls-remote origin failed (exit {remote.returncode}): {(remote.stderr or '')[-200:]}")
+    local = run(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{name}"], cwd=str(repo),
+                capture_output=True, text=True, timeout=60, check=False)
+    return remote.returncode == 0 or local.returncode == 0
+
+
+def next_branch_name(run, repo: Path, prefix: str, today: date) -> str:
+    """CVE-fixes_YYYY-MM-DD, then -2, -3 ... (decided per exact name, SKILL.md step 8)."""
+    base = f"{prefix}_{today.isoformat()}"
+    name, n = base, 2
+    while branch_exists(run, repo, name):
+        name, n = f"{base}-{n}", n + 1
+    return name
+
+
+def clear_stale_worktree(run, repo: Path, path: Path) -> None:
+    """A leftover directory (an earlier run that died) makes `worktree add` fail: remove it."""
+    git(run, repo, "worktree", "remove", "--force", str(path), check=False)
+    if path.exists():
+        import shutil
+        shutil.rmtree(path)
+    git(run, repo, "worktree", "prune", check=False)
+
+
+def create_worktree(run, repo: Path, branch: str, base: str = "origin/master") -> Path:
+    git(run, repo, "fetch", "origin", base.split("/", 1)[1])
+    path = repo / ".worktrees" / branch
+    clear_stale_worktree(run, repo, path)
+    git(run, repo, "worktree", "add", str(path), "-b", branch, base)
+    return path
+
+
+def changed_files(run, worktree: Path) -> List[str]:
+    out = git(run, worktree, "status", "--porcelain", "--untracked-files=all")
+    return [line[3:].strip() for line in out.splitlines() if line.strip()]
+
+
+def diff(run, worktree: Path) -> str:
+    return git(run, worktree, "diff", "HEAD")
+
+
+def guard_diff(run, worktree: Path, allowed: Sequence[str], max_lines: int = 400) -> List[str]:
+    """Violations that block a commit (fail closed): a file outside `allowed`, a new file,
+    a secret in the diff, or a diff larger than the budget."""
+    violations = []
+    files = changed_files(run, worktree)
+    for f in files:
+        if f not in allowed:
+            violations.append(f"{f} is not a file this fix may change")
+    untracked = git(run, worktree, "ls-files", "--others", "--exclude-standard").split()
+    violations += [f"new file {u} (fixes only edit existing files)" for u in untracked]
+    text = diff(run, worktree)
+    if SECRET.search(text):
+        violations.append("the diff contains something that looks like a credential")
+    changed = sum(1 for l in text.splitlines() if l[:1] in "+-" and not l.startswith(("+++", "---")))
+    if changed > max_lines:
+        violations.append(f"the diff changes {changed} lines (budget {max_lines})")
+    return violations
+
+
+def commit_with_message(run, worktree: Path, files: Sequence[str], message: str) -> str:
+    """Stage exactly `files` and commit; returns the new commit sha."""
+    git(run, worktree, "add", "--", *files)
+    proc = run(["git", "commit", "-q", "-F", "-"], cwd=str(worktree), input=message, capture_output=True,
+               text=True, timeout=120, check=False)
+    if proc.returncode != 0:
+        raise GitError(f"git commit failed: {(proc.stderr or proc.stdout or '')[-300:]}")
+    return git(run, worktree, "rev-parse", "HEAD").strip()
+
+
+def remove_worktree(run, repo: Path, worktree: Path, delete_branch: Optional[str] = None) -> None:
+    git(run, repo, "worktree", "remove", "--force", str(worktree), check=False)
+    if delete_branch:
+        git(run, repo, "branch", "-D", delete_branch, check=False)

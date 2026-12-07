@@ -227,8 +227,10 @@ class WebClient(_Base):
         resp = self._request("GET", url, ok_404=ok_404, headers=self._headers(url, headers), timeout=timeout)
         return None if resp is None else resp.json()
 
-    def get_bytes(self, url: str, ok_404: bool = False, timeout: int = TIMEOUT_S) -> Optional[bytes]:
-        resp = self._request("GET", url, ok_404=ok_404, headers=self._headers(url, None), timeout=timeout)
+    def get_bytes(self, url: str, ok_404: bool = False, timeout: int = TIMEOUT_S,
+                  authenticated: bool = True) -> Optional[bytes]:
+        headers = self._headers(url, None) if authenticated else {}
+        resp = self._request("GET", url, ok_404=ok_404, headers=headers, timeout=timeout)
         return None if resp is None else resp.content
 
     def download(self, url: str, dest, timeout: int = 900) -> None:

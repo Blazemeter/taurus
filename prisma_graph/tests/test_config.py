@@ -14,7 +14,7 @@ def test_node_falls_back_to_default_model():
     cfg = load_config()
     spec = cfg.model_for("some_node_not_configured")
     assert spec.model == cfg.default_model
-    assert spec.kwargs == {"temperature": cfg.temperature}
+    assert spec.kwargs == {}          # the packaged config sends no temperature (claude-opus-5-5 rejects it)
 
 
 def test_node_overrides(tmp_path):
@@ -29,6 +29,8 @@ def test_node_overrides(tmp_path):
         "polling: {queue_interval_s: 1, scan_interval_s: 1, scan_hung_after_s: 1, queue_timeout_s: 1}\n"
         "baseline: {max_age_hours: 24}\n"
         "evidence: {npm_tool_dirs: {}, npm_simulation_timeout_s: 1, ubuntu_feed_workers: 1, ubuntu_feed_budget_s: 1}\n"
+        "fixes: {branch_prefix: b, base: origin/master, test_command: [t], coverage_command: [c], coverage_report: [r],"
+        " test_timeout_s: 1, edit_agent_max_turns: 1, diff_budget_lines: 1}\n"
     )
     cfg = load_config(path)
     assert cfg.model_for("a").model == "openai:x"
@@ -60,6 +62,8 @@ def _write_config(tmp_path, head):
         "polling: {queue_interval_s: 1, scan_interval_s: 1, scan_hung_after_s: 1, queue_timeout_s: 1}\n"
         "baseline: {max_age_hours: 24}\n"
         "evidence: {npm_tool_dirs: {}, npm_simulation_timeout_s: 1, ubuntu_feed_workers: 1, ubuntu_feed_budget_s: 1}\n"
+        "fixes: {branch_prefix: b, base: origin/master, test_command: [t], coverage_command: [c], coverage_report: [r],"
+        " test_timeout_s: 1, edit_agent_max_turns: 1, diff_budget_lines: 1}\n"
     )
     return load_config(path)
 

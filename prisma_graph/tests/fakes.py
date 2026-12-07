@@ -189,3 +189,86 @@ def osv(http, answers):
     """answers: {(name, version): [vuln, ...]} returned by POST api.osv.dev/v1/query."""
     http.osv_answers = answers
     return http
+
+
+class FakeLLM:
+    """Stands in for a chat model. `answers` maps a node name to the pydantic object (or dict)
+    its structured call returns; an unscripted node raises, so tests never reach a real model."""
+
+    def __init__(self, answers=None):
+        self.answers = answers or {}
+        self.calls = []
+
+    def __call__(self, node):
+        return _FakeModel(self, node)
+
+
+class _FakeModel:
+    def __init__(self, owner, node):
+        self.owner, self.node = owner, node
+
+    def bind_tools(self, tools):
+        """Tool-calling: answers[node] is a list of AIMessages returned one per call."""
+        owner, node = self.owner, self.node
+
+        class _Bound:
+            def invoke(self, messages):
+                owner.calls.append((node, list(messages)))
+                script = owner.answers.get(node)
+                if not script:
+                    raise AssertionError(f"no scripted LLM turn left for node {node!r}")
+                return script.pop(0)
+        return _Bound()
+
+    def with_structured_output(self, schema, **kwargs):
+        owner, node = self.owner, self.node
+
+        class _Runnable:
+            def invoke(self, messages):
+                owner.calls.append((node, messages))
+                if node not in owner.answers:
+                    raise AssertionError(f"no scripted LLM answer for node {node!r}")
+                answer = owner.answers[node]
+                if isinstance(answer, BaseException):
+                    raise answer
+                return answer if isinstance(answer, schema) else schema.model_validate(answer)
+        return _Runnable()
+
+
+class Shell:
+    """A subprocess runner for fixing tests: real `git` (against temp repos), everything else
+    routed to scripted handlers {first-arg-or-prefix: callable(cmd, cwd) -> (code, output)}."""
+
+    def __init__(self, handlers=None):
+        self.handlers = handlers or {}
+        self.calls = []
+
+    def __call__(self, cmd, cwd=None, **kwargs):
+        import subprocess
+        self.calls.append(list(cmd))
+        if cmd[0] == "git":
+            return subprocess.run(cmd, cwd=cwd, **kwargs)
+        for key, handler in self.handlers.items():
+            if " ".join(cmd).startswith(key):
+                code, out = handler(cmd, cwd)
+                return subprocess.CompletedProcess(cmd, code, out, "")
+        raise AssertionError(f"unexpected subprocess {cmd}")
+
+
+def git_repo(tmp_path, files):
+    """A bare origin with one commit on master holding `files` {path: text}, and a clone of it."""
+    import subprocess
+    from pathlib import Path
+    origin, clone = tmp_path / "origin.git", tmp_path / "repo"
+    env_args = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "master", str(origin)], check=True)
+    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True, capture_output=True)
+    for rel, text in files.items():
+        (clone / rel).parent.mkdir(parents=True, exist_ok=True)
+        (clone / rel).write_text(text)
+    for args in (["checkout", "-q", "-b", "master"], ["add", "-A"], [*env_args, "commit", "-qm", "base"],
+                 ["push", "-q", "origin", "master"], ["config", "user.name", "t"],
+                 ["config", "user.email", "t@example.com"]):
+        subprocess.run(["git", *args], cwd=clone, check=True, capture_output=True)
+    (clone / ".gitignore").write_text(".worktrees\n")
+    return Path(clone)

@@ -61,6 +61,18 @@ class EvidenceConfig:
 
 
 @dataclass(frozen=True)
+class FixesConfig:
+    branch_prefix: str                 # CVE-fixes -> CVE-fixes_YYYY-MM-DD
+    base: str                          # the ref fix branches start from
+    test_command: List[str]            # the unit test suite, run in the worktree
+    coverage_command: List[str]        # coverage run over bzt (only when bzt/**/*.py changed)
+    coverage_report: List[str]
+    test_timeout_s: int
+    edit_agent_max_turns: int
+    diff_budget_lines: int
+
+
+@dataclass(frozen=True)
 class BaselineConfig:
     max_age_hours: int        # a baseline scan older than this is re-run (CVE feeds update daily)
 
@@ -75,6 +87,7 @@ class Config:
     polling: PollingConfig
     baseline: BaselineConfig
     evidence: EvidenceConfig
+    fixes: FixesConfig
 
     def model_for(self, node: str) -> ModelSpec:
         """The model configured for a node, falling back to default_model."""
@@ -119,6 +132,7 @@ def load_config(path: Optional[Path] = None) -> Config:
         polling=PollingConfig(**raw["polling"]),
         baseline=BaselineConfig(**raw["baseline"]),
         evidence=EvidenceConfig(**raw["evidence"]),
+        fixes=FixesConfig(**raw["fixes"]),
     )
 
 

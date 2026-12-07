@@ -24,12 +24,32 @@ production path until this graph has been verified against it.
   explicitly), it's excluded from the Docker build context (`.dockerignore`), and it
   isn't measured by codecov (`--source=bzt`).
 
-## Rules and notes
+## Rules and lessons
 
 Classification rules and the run's flow are code (`classify.py`, `graph.py`). A lesson
-that changes them is a code change in the PR. `vulnerability_history.md` holds only fix
-reasoning (what was tried, why it fails, what to do instead) and is read by the steps
-that use a model, which must not repeat an approach it records as not working.
+that changes them is a code change in the PR. `prisma_graph/lessons_learned.md` holds only
+fix reasoning (what was tried, why it fails, what to do instead, when a deferral lifts) and
+is binding for the steps that use a model: they must not repeat an approach it records as
+not working. It replaces the skill's `vulnerability_history.md` (left untouched until the
+skill is retired).
+
+Model steps: `plan_fixes` (apply or defer, per package; every answer is checked in code) and
+`edit_fix` (the edit agent for .NET / Ruby / JarTool recipes: read files, replace text in the
+one allowed file, GET allowlisted hosts; no shell). Both run on any model with structured
+output / tool calling; the packaged config sends no `temperature` (claude-opus-5-5 rejects it).
+Tests never reach a real model: an unscripted model call fails the test.
+
+Fixing runs in a worktree under `.worktrees/` (gitignored) on a local `CVE-fixes_YYYY-MM-DD`
+branch and ends with a local commit; nothing is pushed in this phase. Notes for running it:
+- `fixes.test_command` / `coverage_command` call `python3` from PATH: it must be the Python
+  that has taurus's requirements (on Jenkins, the agent's), not `prisma_graph/.venv`.
+- Like the skill, the worktree unit tests do not install the edited `requirements.txt`, the
+  Dockerfile or the overrides: they prove the code still passes, not that a dependency fix
+  landed. The branch build and re-scan (phase 6) prove that.
+- `git commit` needs a git identity (`user.name` / `user.email`) on the machine.
+- A fix that fails (an applier refuses, the edit agent blocks, a result check or the diff
+  guard rejects it) is restored byte for byte; when nothing is applied the empty branch and
+  worktree are removed.
 
 ## Use
 
@@ -88,8 +108,8 @@ Run commands from the repository root. Credentials: `JENKINS_USERNAME`, `JENKINS
 | 3a | Evidence: npm-internal lockfile, `bzt -install-tools` rebuild check (npm resolution simulated with `--package-lock-only --ignore-scripts`), Python case 6, OSV re-check | done |
 | 3b | Evidence: Ubuntu feed re-check (rate-limited, cached, early abort), OS-package rebuild-clearable gate (provenance from the master build log, base image, dependency drag, Launchpad dates) | done |
 | 3c | Evidence: .NET servicing (release cve-list + the flagged file in the new SDK tarball), NodeSource Node.js (security-wg ranges); final counts; suppression candidates in the report; compared with skill run #14 | done |
-| 4 | Fix authoring, unit tests and coverage gate (steps 7–11) | next |
-| 5 | Review and push (steps 12–13) | |
+| 4 | Fix authoring (steps 7–11): `lessons_learned.md` + the plan step (model decides apply/defer per package, checked in code), fix branch + worktree, deterministic appliers + the edit agent (deny-by-default tools) + diff guard, unit tests, coverage gate, local commit. Not yet: pruning stale temporary fixes (step 7) | done |
+| 5 | Review and push (steps 12–13) | next |
 | 6 | Branch build, re-scan and decision gate (steps 14–15) | |
 | 7 | Delivery: notes, Jira, PR, Copilot, Slack, summary (steps 15–19). Slack must fall back to `stop_reason` when a stop set no `no_pr_note`, so a scheduled run is never silent | |
 | 8 | Jenkins shadow job | |

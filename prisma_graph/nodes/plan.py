@@ -1,0 +1,252 @@
+"""Phase 4a: decide, per package, whether to fix it this run (the first step that uses a model).
+
+Input: fixable findings the evidence steps left without a label (a code change would be
+needed). The model reads `lessons_learned.md` as binding fix reasoning and answers per
+package: APPLY (recipe + target version) or DEFER (a reason label from the skill's
+vocabulary). Its answer is then checked in code: a recipe that does not fit the fix type, a
+target that does not reach the advisory's fix, an unknown label or a missing answer becomes
+`inconclusive` - never trusted, never guessed.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Dict, List, Literal, Optional, Tuple
+
+from pydantic import BaseModel
+
+from prisma_graph.classify import DEFER_LABELS, RECIPES_FOR
+from prisma_graph.deps import Deps
+from prisma_graph.evidence.npm import tool_dir_of, tool_dir_overrides
+from prisma_graph.evidence.versions import compare, fixing_version, major, parse
+from prisma_graph.llm import structured
+from prisma_graph.nodes.evidence import _err
+from prisma_graph.state import Bucket, Finding, FixType, Label, PlannedFix, Recipe, RunState
+
+LESSONS = Path(__file__).resolve().parents[1] / "lessons_learned.md"
+NODE = "plan_fixes"
+
+# recipes whose target is a version of the flagged package itself (checked against the advisory)
+TARGET_IS_PACKAGE_VERSION = {Recipe.REQUIREMENTS_PIN, Recipe.PIP_CONSTRAINT, Recipe.NPM_OVERRIDE,
+                             Recipe.NPM_DIRECT_BUMP, Recipe.JARTOOL_BUMP, Recipe.RUBY_GEM_INSTALL,
+                             Recipe.OS_ONLY_UPGRADE}
+
+
+class Decision(BaseModel):
+    group: str
+    action: Literal["apply", "defer"]
+    recipe: Optional[str] = None
+    target_version: Optional[str] = None
+    label: Optional[str] = None
+    reason: str
+    lesson: Optional[str] = None
+
+
+class PlanAnswer(BaseModel):
+    decisions: List[Decision]
+
+
+SYSTEM = """You decide how to fix CVEs found in the blazemeter/taurus Docker image.
+
+For each package group you get the scanner finding(s), the evidence already gathered (registry
+lookups, today's dependency resolution, advisory data) and the relevant lines of the repo.
+Answer per group with exactly one decision:
+- "apply": the fix is safe and sanctioned. Give `recipe` (one of the recipes allowed for that
+  group) and `target_version` (for package recipes: a version that reaches the advisory's fix;
+  for a Ruby or .NET bump: the Ruby / SDK version).
+- "defer": the package is not fixed this run. Give `label`, one of: {labels}.
+
+The LESSONS below are binding. Never apply a fix a lesson says does not work, unless the
+lesson's re-check condition is met by the evidence given (then say so in `reason`). When a
+lesson explains why a package is deferred, defer it with that lesson's label and name the
+lesson's heading in `lesson`. Prefer the smallest safe change. A fix that crosses a major
+version, or that a lesson calls a major jump, is "defer" with "major-jump" unless a lesson
+explicitly allows it. If you are not sure, defer with "inconclusive" and explain - a wrong
+fix costs more than no fix. `reason` is one or two sentences a reviewer can check.
+
+LESSONS (lessons_learned.md):
+{lessons}
+"""
+
+
+def _group_key(f: Finding) -> str:
+    c = f.classification
+    return f"{c.fix_type.value}|{f.package}|{f.version}|{f.path}"
+
+
+def _needs_plan(f: Finding) -> bool:
+    c = f.classification
+    return (c is not None and c.bucket is Bucket.FIXABLE and c.label is None and not c.pending
+            and c.fix_type is not None)
+
+
+def _repo_context(deps: Deps, fix_type: FixType, package: str, path: str) -> str:
+    """Only the repo lines a decision for this fix type depends on."""
+    try:
+        if fix_type in (FixType.PYTHON_REQUIREMENTS, FixType.PYTHON_SETUPTOOLS_VENDORED):
+            req = deps.read_repo_file("requirements.txt").splitlines()
+            hits = [l for l in req if re.match(rf"\s*({re.escape(package)}|setuptools)\b", l, re.IGNORECASE)]
+            return "requirements.txt: " + ("; ".join(hits) if hits else f"(no line for {package})")
+        if fix_type is FixType.PYTHON_BZT_TOOLS:
+            m = re.search(r"pip_constraints\s*=\s*\{[^}]*\}", deps.read_repo_file("bzt/modules/services.py"))
+            return "bzt/modules/services.py: " + (m.group(0) if m else "(no pip_constraints)")
+        dockerfile = deps.read_repo_file("Dockerfile")
+        if fix_type in (FixType.NPM_OVERRIDE_NEWMAN, FixType.NPM_OVERRIDE_MOCHA, FixType.NPM_DIRECT):
+            tool_dirs = deps.config.evidence.npm_tool_dirs
+            tool_dir = tool_dir_of(path, tool_dirs)
+            overrides, guard = tool_dir_overrides(dockerfile, tool_dir) if tool_dir else (None, None)
+            return (f"bzt -install-tools installs {tool_dirs.get(tool_dir)} into {tool_dir}; Dockerfile overrides: "
+                    f"{json.dumps(overrides)}" + (f" (applied only when {guard[0]} == {guard[1]})" if guard else ""))
+        if fix_type is FixType.RUBY_GEM:
+            lines = [l.strip() for l in dockerfile.splitlines()
+                     if re.search(r"ARG RUBY_VERSION|gem install|want\s*=", l)]
+            return "Dockerfile: " + " | ".join(lines)[:1500]
+        if fix_type is FixType.DOTNET_SDK:
+            return "Dockerfile: " + " | ".join(l for l in dockerfile.splitlines() if "DOTNET_" in l and "ARG" in l)
+    except OSError as exc:
+        return f"(repo context unavailable: {_err(exc)})"
+    return ""
+
+
+def _groups(findings: List[Finding]) -> Dict[str, List[Finding]]:
+    groups: Dict[str, List[Finding]] = {}
+    for f in findings:
+        if _needs_plan(f):
+            groups.setdefault(_group_key(f), []).append(f)
+    return groups
+
+
+def _describe(gid: str, rows: List[Finding], deps: Deps) -> dict:
+    f = rows[0]
+    c = f.classification
+    evidence = [f"{e.kind.value}: {e.verdict} - {e.detail}" for e in c.evidence]
+    return {"group": gid, "package": f.package, "installed": f.version, "path": f.path, "fix_type": c.fix_type.value,
+            "allowed_recipes": sorted(r.value for r in RECIPES_FOR.get(c.fix_type, set())),
+            "cves": sorted({r.cve_id for r in rows}),
+            "advisory_fixed_versions": c.fixed_versions, "severity": max((r.severity for r in rows), key=_sev),
+            "evidence": evidence, "note": c.note, "repo": _repo_context(deps, c.fix_type, f.package, f.path)}
+
+
+def _sev(s: str) -> int:
+    return ["", "negligible", "low", "medium", "high", "critical"].index(s) if s in (
+        "", "negligible", "low", "medium", "high", "critical") else 0
+
+
+class RepoFacts(BaseModel):
+    """Current repo values the code checks a model's target against."""
+    ruby_version: Optional[str] = None
+    dotnet_sdk: Optional[str] = None
+
+
+def repo_facts(deps: Deps) -> RepoFacts:
+    try:
+        dockerfile = deps.read_repo_file("Dockerfile")
+    except OSError:
+        return RepoFacts()
+    ruby = re.search(r"^ARG RUBY_VERSION=(\S+)", dockerfile, re.MULTILINE)
+    sdk = re.search(r"^ARG DOTNET_SDK_VERSION=(\S+)", dockerfile, re.MULTILINE)
+    return RepoFacts(ruby_version=ruby.group(1) if ruby else None, dotnet_sdk=sdk.group(1) if sdk else None)
+
+
+def _target_problem(recipe: Recipe, target: str, installed: str, fixed: List[str], facts: RepoFacts) -> Optional[str]:
+    """Why a target is not acceptable, checked in code (None when it is)."""
+    if recipe in TARGET_IS_PACKAGE_VERSION and recipe is not Recipe.OS_ONLY_UPGRADE:
+        if fixed and not fixing_version(target, fixed):
+            return f"target {target} does not reach the advisory's fix ({', '.join(fixed)})"
+        if major(target) is not None and major(installed) is not None and major(target) != major(installed):
+            return f"target {target} crosses a major from {installed}: that is a major-jump, not a fix to apply"
+    if recipe is Recipe.SETUPTOOLS_PIN:
+        if compare(target, "82") != -1:
+            return f"setuptools {target} is >= 82, which removed pkg_resources (lessons_learned.md)"
+    if recipe is Recipe.RUBY_VERSION_BUMP:
+        cur = facts.ruby_version
+        if not cur or parse(target) is None:
+            return "cannot check the Ruby target against ARG RUBY_VERSION"
+        if parse(target)[0][:2] != parse(cur)[0][:2] or compare(target, cur) != 1:
+            return (f"Ruby {target} is not a newer release of the current {'.'.join(cur.split('.')[:2])}.x line "
+                    f"({cur}): a minor or major Ruby change is a major-jump")
+    if recipe is Recipe.DOTNET_SDK_BUMP:
+        cur = facts.dotnet_sdk
+        if not cur or parse(target) is None or parse(target)[0][:2] != parse(cur)[0][:2] or compare(target, cur) != 1:
+            return f"SDK {target} is not a newer SDK on the current channel ({cur})"
+    return None
+
+
+def validate(decision: Optional[Decision], rows: List[Finding], facts: Optional[RepoFacts] = None
+             ) -> Tuple[str, Optional[Label], Optional[PlannedFix], str]:
+    """(verdict, label, planned fix, note) for one group - the code check on the model's answer."""
+    facts = facts or RepoFacts()
+    f = rows[0]
+    c = f.classification
+    if decision is None:
+        return "inconclusive", Label.INCONCLUSIVE, None, "plan step gave no decision for this package"
+    if decision.action == "defer":
+        try:
+            label = Label(decision.label or "")
+        except ValueError:
+            label = None
+        if label not in DEFER_LABELS:
+            return "inconclusive", Label.INCONCLUSIVE, None, f"plan step used an invalid label {decision.label!r}"
+        return "defer", label, None, decision.reason
+    try:
+        recipe = Recipe(decision.recipe or "")
+    except ValueError:
+        recipe = None
+    if recipe not in RECIPES_FOR.get(c.fix_type, set()):
+        return ("inconclusive", Label.INCONCLUSIVE, None,
+                f"plan step proposed recipe {decision.recipe!r}, which does not fit {c.fix_type.value}")
+    target = (decision.target_version or "").strip()
+    if not target:
+        return "inconclusive", Label.INCONCLUSIVE, None, "plan step gave no target version"
+    problem = _target_problem(recipe, target, f.version, c.fixed_versions, facts)
+    if problem:
+        return "inconclusive", Label.INCONCLUSIVE, None, f"plan step's {problem}"
+    planned = PlannedFix(group=_group_key(f), fix_type=c.fix_type, package=f.package, version=f.version, path=f.path,
+                         cves=sorted({r.cve_id for r in rows}), recipe=recipe, target_version=target,
+                         reason=decision.reason, lesson=decision.lesson)
+    return "apply", None, planned, decision.reason
+
+
+def plan_fixes(state: RunState, deps: Deps) -> dict:
+    groups = _groups(state.findings)
+    if not groups:
+        return {"log": ["plan_fixes: no fixable package needs a decision"]}
+    ids = {f"g{i + 1}": key for i, key in enumerate(groups)}
+    described = [_describe(gid, groups[key], deps) for gid, key in ids.items()]
+    labels = ", ".join(sorted(l.value for l in DEFER_LABELS))
+    messages = [("system", SYSTEM.format(labels=labels, lessons=LESSONS.read_text())),
+                ("human", "Package groups:\n" + json.dumps(described, indent=1))]
+    try:
+        answer = structured(deps.llm(NODE), PlanAnswer, messages)
+        by_group = {d.group: d for d in answer.decisions}
+        failure = None
+    except Exception as exc:  # noqa: BLE001 - a model failure must not sink the run
+        by_group, failure = {}, _err(exc)
+
+    plan, out, tally = [], [], {}
+    verdicts = {}
+    facts = repo_facts(deps)
+    for gid, key in ids.items():
+        rows = groups[key]
+        if failure:
+            verdicts[key] = ("inconclusive", Label.INCONCLUSIVE, None, f"plan step failed: {failure}")
+        else:
+            verdicts[key] = validate(by_group.get(gid), rows, facts)
+        if verdicts[key][2]:
+            plan.append(verdicts[key][2])
+        tally[verdicts[key][0]] = tally.get(verdicts[key][0], 0) + 1
+
+    for f in state.findings:
+        if _needs_plan(f):
+            verdict, label, planned, note = verdicts[_group_key(f)]
+            text = (f"planned: {planned.recipe.value} -> {planned.target_version}; {note}" if planned
+                    else f"plan: {note}")
+            f = f.model_copy(update={"classification": f.classification.model_copy(update={
+                "label": label, "note": "; ".join(x for x in (f.classification.note, text) if x)})})
+        out.append(f)
+    log = [f"plan_fixes: {len(ids)} packages - " + ", ".join(f"{k} {v}" for k, v in sorted(tally.items()))]
+    for p in plan:
+        log.append(f"plan_fixes: apply {p.recipe.value} {p.package} -> {p.target_version} ({', '.join(p.cves)})")
+    return {"findings": out, "fix_plan": plan, "log": log,
+            "caveats": [f"plan step failed ({failure}); fixable packages are reported inconclusive"] if failure else []}

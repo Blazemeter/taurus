@@ -1,0 +1,398 @@
+"""Phase 4b/4c: branch + worktree, appliers, the edit agent, the diff guard, unit tests,
+coverage gate, local commit. Real git against temp repos; docker / tests / the model scripted."""
+import subprocess
+from datetime import date
+
+import pytest
+from langchain_core.messages import AIMessage
+
+from prisma_graph.classify import classify
+from prisma_graph.fixes import gitops
+from prisma_graph.fixes.edit_agent import AgentTools, run_edit_agent
+from prisma_graph.nodes import fixing
+from prisma_graph.state import Finding, FixType, Label, PlannedFix, Recipe, RunState
+from prisma_graph.tests.fakes import FIXTURES, FakeLLM, Shell, git_repo
+from prisma_graph.tests.helpers import make_deps
+
+REPO_FILES = {rel: (FIXTURES / "repo" / rel).read_text()
+              for rel in ("Dockerfile", "requirements.txt", "bzt/modules/services.py", "bzt/modules/javascript.py")}
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return git_repo(tmp_path, REPO_FILES)
+
+
+def deps_for(repo, shell=None, llm=None):
+    deps = make_deps(run=shell or Shell(), llm=llm)
+    deps.repo_root = repo
+    return deps
+
+
+def plan(recipe, package, target, path="", fix_type=FixType.PYTHON_REQUIREMENTS, version="1.0", cves=("CVE-1",)):
+    return PlannedFix(group=f"{fix_type.value}|{package}|{version}|{path}", fix_type=fix_type, package=package,
+                      version=version, path=path, cves=list(cves), recipe=recipe, target_version=target, reason="r")
+
+
+def prepared(repo, deps, *plans, findings=()):
+    out = fixing.prepare_branch(RunState(), deps)
+    return RunState(fix_plan=list(plans), findings=list(findings), fix_branch=out["fix_branch"],
+                    worktree=out["worktree"])
+
+
+def git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True).stdout
+
+
+# ---------------------------------------------------------------- step 8
+
+def test_branch_name_and_worktree(repo):
+    deps = deps_for(repo)
+    out = fixing.prepare_branch(RunState(), deps)
+    today = deps.now().date().isoformat()
+    assert out["fix_branch"] == f"CVE-fixes_{today}"
+    assert (repo / ".worktrees" / out["fix_branch"] / "Dockerfile").exists()
+
+
+def test_branch_name_takes_a_suffix_when_the_name_exists_on_origin(repo):
+    today = make_deps().now().date().isoformat()
+    git(repo, "push", "-q", "origin", f"master:refs/heads/CVE-fixes_{today}")
+    assert gitops.next_branch_name(subprocess.run, repo, "CVE-fixes", date.fromisoformat(today)) == f"CVE-fixes_{today}-2"
+
+
+# ---------------------------------------------------------------- appliers through the node
+
+def test_requirements_pin_is_applied_in_the_worktree_only(repo):
+    deps = deps_for(repo)
+    state = prepared(repo, deps, plan(Recipe.REQUIREMENTS_PIN, "urllib3", "2.9.0"))
+    out = fixing.apply_fixes(state, deps)
+    [a] = out["applied"]
+    assert a.outcome == "applied" and a.files == ["requirements.txt"]
+    assert "urllib3==2.9.0" in (repo / ".worktrees" / state.fix_branch / "requirements.txt").read_text()
+    assert "urllib3==2.8.0" in (repo / "requirements.txt").read_text()       # the main checkout is untouched
+
+
+def test_os_fix_runs_the_dead_name_sweep_and_reports_dead_entries(repo):
+    shell = Shell({"docker run": lambda cmd, cwd: (0, "DEAD:libgnutls30\n")})
+    deps = deps_for(repo, shell)
+    row = Finding(cve_id="CVE-9", severity="high", package="foo", version="1.0-1", fix_status="fixed in 1.0-2",
+                  path="/var/lib/dpkg/status")
+    row = row.model_copy(update={"classification": classify(row).model_copy(update={"binaries": ["libfoo1"]})})
+    state = prepared(repo, deps, plan(Recipe.OS_ONLY_UPGRADE, "foo", "1.0-2", "/var/lib/dpkg/status",
+                                      FixType.OS_PACKAGE, "1.0-1", ["CVE-9"]), findings=[row])
+    out = fixing.apply_fixes(state, deps)
+    assert out["applied"][0].outcome == "applied"
+    assert out["caveats"] == ["--only-upgrade block has dead names (apt cannot resolve them): libgnutls30"]
+    text = (repo / ".worktrees" / state.fix_branch / "Dockerfile").read_text()
+    assert "        libfoo1 \\\n        coreutils && \\" in text and "#   libfoo1 (foo):" in text
+
+
+def test_a_refused_fix_is_reported_and_the_worktree_stays_clean(repo):
+    deps = deps_for(repo)
+    state = prepared(repo, deps, plan(Recipe.NPM_DIRECT_BUMP, "newman", "6.2.4", fix_type=FixType.NPM_DIRECT),
+                     plan(Recipe.REQUIREMENTS_PIN, "urllib3", "2.9.0"))
+    out = fixing.apply_fixes(state, deps)
+    assert [a.outcome for a in out["applied"]] == ["failed", "applied"]
+    assert "unversioned" in out["applied"][0].detail
+    assert gitops.changed_files(subprocess.run, repo / ".worktrees" / state.fix_branch) == ["requirements.txt"]
+
+
+def test_the_diff_guard_rejects_a_change_outside_the_recipe_file(repo, monkeypatch):
+    deps = deps_for(repo)
+    state = prepared(repo, deps, plan(Recipe.REQUIREMENTS_PIN, "urllib3", "2.9.0"))
+    wt = repo / ".worktrees" / state.fix_branch
+
+    def sneaky(worktree, package, target):
+        (worktree / "Dockerfile").write_text((worktree / "Dockerfile").read_text() + "# extra\n")
+        return ["requirements.txt"], "pinned"
+    monkeypatch.setattr(fixing.appliers, "requirements_pin", sneaky)
+    out = fixing.apply_fixes(state, deps)
+    assert out["applied"][0].outcome == "failed" and "Dockerfile is not a file this fix may change" in out["applied"][0].detail
+    # nothing applied: the empty worktree and its branch are gone
+    assert out["worktree"] is None and not wt.exists() and state.fix_branch not in git(repo, "branch")
+
+
+# ---------------------------------------------------------------- edit agent
+
+def call(name, **args):
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"c-{name}"}])
+
+
+def test_edit_agent_applies_a_ruby_bump_with_its_tools(repo):
+    llm = FakeLLM({"edit_fix": [call("read_file", path="Dockerfile"),
+                                call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13",
+                                     new="ARG RUBY_VERSION=3.4.14"),
+                                AIMessage(content="Bumped Ruby.\nDONE: ARG RUBY_VERSION 3.4.13 -> 3.4.14")]})
+    deps = deps_for(repo, llm=llm)
+    if "ARG RUBY_VERSION=3.4.13" not in REPO_FILES["Dockerfile"]:
+        pytest.skip("fixture Dockerfile Ruby version changed")
+    state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+    out = fixing.apply_fixes(state, deps)
+    assert out["applied"][0].outcome == "applied" and "3.4.13 -> 3.4.14" in out["applied"][0].detail
+    system = llm.calls[0][1][0].content
+    assert "These lessons are binding" in system and "You may change only this file: Dockerfile" in system
+
+
+def test_edit_agent_tools_are_deny_by_default(tmp_path):
+    (tmp_path / "Dockerfile").write_text("ARG X=1\n")
+    (tmp_path / "requirements.txt").write_text("a==1\n")
+    tools = AgentTools(tmp_path, "Dockerfile", lambda url: "page")
+    assert tools.replace_in_file("requirements.txt", "a==1", "a==2").startswith("REFUSED")
+    assert tools.read_file("../../etc/passwd").startswith("REFUSED") and "outside" in tools.read_file("../x")
+    assert tools.read_file("Dockerfile") == "ARG X=1\n"
+    assert tools.fetch_url("https://evil.example/x").startswith("REFUSED")
+    assert tools.fetch_url("http://raw.githubusercontent.com/x").startswith("REFUSED")      # https only
+    assert tools.fetch_url("https://raw.githubusercontent.com/ruby/ruby/v3_4_14/x") == "page"
+    assert tools.replace_in_file("Dockerfile", "ARG Y", "z").startswith("ERROR")           # must occur once
+
+
+def test_edit_agent_blocked_or_endless_is_a_failed_fix(repo):
+    llm = FakeLLM({"edit_fix": [AIMessage(content="BLOCKED: ruby-build has no 3.4.14 yet")]})
+    deps = deps_for(repo, llm=llm)
+    state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+    out = fixing.apply_fixes(state, deps)
+    assert out["applied"][0].outcome == "failed" and "blocked" in out["applied"][0].detail
+
+
+def test_edit_agent_stops_after_max_turns(tmp_path):
+    (tmp_path / "Dockerfile").write_text("x\n")
+    llm = FakeLLM({"edit_fix": [call("read_file", path="Dockerfile") for _ in range(5)]})
+    outcome, text, turns = run_edit_agent(llm("edit_fix"), "g", "Dockerfile", "none", "L",
+                                          AgentTools(tmp_path, "Dockerfile", lambda u: ""), max_turns=3)
+    assert (outcome, turns) == ("incomplete", 3)
+
+
+# ---------------------------------------------------------------- steps 10 / 11
+
+def applied_state(repo, deps):
+    state = prepared(repo, deps, plan(Recipe.REQUIREMENTS_PIN, "urllib3", "2.9.0"))
+    return state.model_copy(update=fixing.apply_fixes(state, deps))
+
+
+def test_passing_tests_skip_coverage_for_non_python_and_commit_locally(repo):
+    shell = Shell({"python3 -m nose2": lambda cmd, cwd: (0, "Ran 10 tests\nOK\n")})
+    deps = deps_for(repo, shell)
+    state = applied_state(repo, deps)
+    state = state.model_copy(update=fixing.unit_tests(state, deps))
+    assert state.tests_passed
+    cov = fixing.coverage_gate(state, deps)
+    assert cov["coverage"].startswith("skipped")
+    out = fixing.commit_fix(state, deps)
+    wt = repo / ".worktrees" / state.fix_branch
+    msg = git(wt, "log", "-1", "--format=%B")
+    assert msg.startswith("Fix CVE vulnerabilities - urllib3") and "CVEs fixed: CVE-1" in msg
+    assert git(wt, "rev-parse", "HEAD").strip() == out["fix_commit"]
+    assert f"refs/heads/{state.fix_branch}" not in git(repo, "ls-remote", "origin")   # never pushed
+
+
+def test_failing_tests_reject_the_fix_and_nothing_is_committed(repo):
+    shell = Shell({"python3 -m nose2": lambda cmd, cwd: (1, "FAILED (failures=1)\n")})
+    deps = deps_for(repo, shell)
+    row = Finding(cve_id="CVE-1", severity="high", package="urllib3", version="1.0", fix_status="fixed in 2.9.0",
+                  path="")
+    row = row.model_copy(update={"classification": classify(row).model_copy(
+        update={"fix_type": FixType.PYTHON_REQUIREMENTS, "pending": []})})
+    state = prepared(repo, deps, plan(Recipe.REQUIREMENTS_PIN, "urllib3", "2.9.0"), findings=[row])
+    state = state.model_copy(update=fixing.apply_fixes(state, deps))
+    out = fixing.unit_tests(state, deps)
+    assert out["unit_test_reject"] and out["tests_passed"] is False and "worktree is left" in out["stop_reason"]
+    assert out["findings"][0].classification.label is Label.NOT_LANDED
+
+
+def coverage_shell(branch, base):
+    def report(cmd, cwd):
+        pct = branch if "CVE-fixes" in str(cwd) else base
+        return 0, f"Name Stmts Miss Cover\n---\nbzt/engine.py 10 1 90%\nbzt/x.py 10 1 90%\n---\nTOTAL 100 10 {pct}%\n"
+    return Shell({"python3 -m coverage run": lambda cmd, cwd: (0, ""), "python3 -m coverage report": report})
+
+
+def py_state(repo, deps):
+    state = prepared(repo, deps, plan(Recipe.NPM_DIRECT_BUMP, "mocha", "11.7.6", fix_type=FixType.NPM_DIRECT))
+    return state.model_copy(update=fixing.apply_fixes(state, deps))
+
+
+def test_coverage_drop_stops_before_commit(repo):
+    deps = deps_for(repo, coverage_shell(branch=79.5, base=80.1))
+    out = fixing.coverage_gate(py_state(repo, deps), deps)
+    assert "coverage drops" in out["stop_reason"] and out["coverage"] == "base 80.1% -> branch 79.5%"
+    assert not (repo / ".worktrees" / "coverage-base").exists()                # cleaned up
+
+
+def test_coverage_equal_or_higher_passes(repo):
+    deps = deps_for(repo, coverage_shell(branch=80.1, base=80.1))
+    out = fixing.coverage_gate(py_state(repo, deps), deps)
+    assert "stop_reason" not in out and out["coverage"] == "base 80.1% -> branch 80.1%"
+
+
+# ---------------------------------------------------------------- end to end
+
+def test_full_run_plans_applies_tests_and_commits_locally(repo):
+    from prisma_graph.tests.fakes import artifacts, sample_csv, scan_build, world
+    from prisma_graph.tests.helpers import run_graph
+    header = sample_csv().splitlines()[0]
+    row = ('blazemeter/taurus,unstable,sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd,'
+           'Ubuntu 24.04.5 LTS,CVE-2026-777,1,high,urllib3,2.8.0,7.5,fixed in 2.9.0,,,'
+           '01-Dec-2026 10:00:00 UTC,/usr/local/lib/python3.12/dist-packages/urllib3-2.8.0.dist-info')
+    http = artifacts(world(scans=[scan_build(391, "2026-12-03T23:34:12Z")]), 391, csv=f"{header}\n{row}\n")
+    llm = FakeLLM({"plan_fixes": {"decisions": [{"group": "g1", "action": "apply", "recipe": "requirements-pin",
+                                                 "target_version": "2.9.0", "reason": "patch bump of the == pin"}]}})
+    shell = Shell({"python3 -m nose2": lambda cmd, cwd: (0, "Ran 1 test\nOK\n")})
+    deps = make_deps(http=http, run=shell, llm=llm)
+    deps.repo_root = repo
+    final, _ = run_graph(deps)
+
+    assert final.stop_reason is None and final.tests_passed and final.fix_commit
+    assert [a.outcome for a in final.applied] == ["applied"]
+    wt = repo / ".worktrees" / final.fix_branch
+    assert "urllib3==2.9.0" in (wt / "requirements.txt").read_text()
+    assert git(wt, "log", "-1", "--format=%s").strip() == "Fix CVE vulnerabilities - urllib3"
+    assert any(l.startswith("commit_fix:") and "not pushed" in l for l in final.log)
+    assert any(l.startswith("recount:") for l in final.log)
+
+
+# ---------------------------------------------------------------- added after the phase-4 review
+
+def test_a_failed_fix_on_a_file_an_earlier_fix_changed_is_fully_restored(repo):
+    """Review finding 1: os-only-upgrade lands, then a Ruby agent edits the Dockerfile and blocks."""
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13",
+                                     new="ARG RUBY_VERSION=9.9.9"),
+                                AIMessage(content="BLOCKED: changed my mind")]})
+    shell = Shell({"docker run": lambda cmd, cwd: (0, "")})
+    deps = deps_for(repo, shell, llm)
+    row = Finding(cve_id="CVE-9", severity="critical", package="foo", version="1.0-1", fix_status="fixed in 1.0-2",
+                  path="/var/lib/dpkg/status")
+    row = row.model_copy(update={"classification": classify(row).model_copy(update={"binaries": ["libfoo1"]})})
+    state = prepared(repo, deps,
+                     plan(Recipe.OS_ONLY_UPGRADE, "foo", "1.0-2", "/var/lib/dpkg/status", FixType.OS_PACKAGE,
+                          "1.0-1", ["CVE-9"]),
+                     plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM, cves=["CVE-8"]),
+                     findings=[row])
+    out = fixing.apply_fixes(state, deps)
+    assert [a.outcome for a in out["applied"]] == ["applied", "failed"]
+    text = (repo / ".worktrees" / state.fix_branch / "Dockerfile").read_text()
+    assert "libfoo1 \\" in text and "RUBY_VERSION=9.9.9" not in text and "ARG RUBY_VERSION=3.4.13" in text
+
+
+def test_fixes_are_applied_critical_first(repo):
+    deps = deps_for(repo)
+    rows = [Finding(cve_id=c, severity=sev, package=p, version="1", fix_status="fixed in 2", path="")
+            for c, sev, p in (("CVE-L", "low", "mocha"), ("CVE-C", "critical", "urllib3"))]
+    state = prepared(repo, deps, plan(Recipe.NPM_DIRECT_BUMP, "mocha", "11.7.6", fix_type=FixType.NPM_DIRECT,
+                                      cves=["CVE-L"]),
+                     plan(Recipe.REQUIREMENTS_PIN, "urllib3", "2.9.0", cves=["CVE-C"]), findings=rows)
+    assert [a.package for a in fixing.apply_fixes(state, deps)["applied"]] == ["urllib3", "mocha"]
+
+
+def test_setuptools_fix_is_reported_as_setuptools(repo):
+    deps = deps_for(repo)
+    state = prepared(repo, deps, plan(Recipe.SETUPTOOLS_PIN, "wheel", "80.10.3",
+                                      fix_type=FixType.PYTHON_SETUPTOOLS_VENDORED))
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.package == "setuptools" and a.outcome == "applied"
+
+
+def test_edit_agent_result_is_checked_in_code(repo):
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13",
+                                     new="ARG RUBY_VERSION=3.4.15"),
+                                AIMessage(content="DONE: bumped")]})
+    deps = deps_for(repo, llm=llm)
+    state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "failed" and "does not contain ['ARG RUBY_VERSION=3.4.14']" in a.detail
+
+
+def test_edit_agent_changes_outside_the_recipe_are_rejected(repo):
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13",
+                                     new="ARG RUBY_VERSION=3.4.14"),
+                                call("replace_in_file", path="Dockerfile", old="ARG NODE_VERSION=22",
+                                     new="ARG NODE_VERSION=24"),
+                                AIMessage(content="DONE: bumped")]})
+    deps = deps_for(repo, llm=llm)
+    state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "failed" and "outside the recipe" in a.detail and "NODE_VERSION" in a.detail
+
+
+def test_a_tool_argument_error_goes_back_to_the_model(tmp_path):
+    (tmp_path / "Dockerfile").write_text("ARG X=1\n")
+    llm = FakeLLM({"edit_fix": [AIMessage(content="", tool_calls=[{"name": "replace_in_file", "args": {"path": "Dockerfile"},
+                                                                   "id": "c1"}]),
+                                AIMessage(content="BLOCKED: gave up")]})
+    outcome, text, turns = run_edit_agent(llm("edit_fix"), "g", "Dockerfile", "none", "L",
+                                          AgentTools(tmp_path, "Dockerfile", lambda u: ""), max_turns=5)
+    assert (outcome, turns) == ("blocked", 2)
+    assert llm.calls[1][1][-1].content.startswith("ERROR:")
+
+
+def test_fetch_url_allows_only_listed_path_prefixes():
+    tools = AgentTools(FIXTURES, "Dockerfile", lambda url: "page")
+    assert tools.fetch_url("https://raw.githubusercontent.com/ruby/ruby/v3_4_14/ext/json/lib/json/version.rb") == "page"
+    assert tools.fetch_url("https://api.github.com/repos/rbenv/ruby-build/contents/share/ruby-build/3.4.14") == "page"
+    for bad in ("https://raw.githubusercontent.com/attacker/repo/main/x", "https://api.github.com/user",
+                "https://api.github.com/repos/rbenv/ruby-build/contents/../../../user",
+                "https://x:y@raw.githubusercontent.com/ruby/ruby/a"):
+        assert tools.fetch_url(bad).startswith("REFUSED"), bad
+
+
+def test_agent_fetches_carry_no_github_token(repo):
+    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
+    http = FakeHttp()
+    http.on("GET", r"ruby-build/contents", FakeResponse(text="404"))
+    llm = FakeLLM({"edit_fix": [call("fetch_url", url="https://api.github.com/repos/rbenv/ruby-build/contents/x"),
+                                AIMessage(content="BLOCKED: no such version")]})
+    deps = make_deps(http=http, run=Shell(), llm=llm)
+    deps.repo_root = repo
+    state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+    fixing.apply_fixes(state, deps)
+    [kwargs] = [k for (m, u), k in zip(http.calls, http.kwargs) if "ruby-build" in u]
+    assert "Authorization" not in (kwargs.get("headers") or {})
+
+
+def test_dotnet_target_must_be_the_channels_latest_release(repo):
+    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
+    http = FakeHttp()
+    http.on("GET", r"release-metadata/8\.0/releases\.json$", FakeResponse(body={"releases": [
+        {"release-version": "8.0.34", "sdk": {"version": "8.0.428", "files": []}, "aspnetcore-runtime": {"version": "8.0.34"}}]}))
+    deps = make_deps(http=http, run=Shell(), llm=FakeLLM())
+    deps.repo_root = repo
+    state = prepared(repo, deps, plan(Recipe.DOTNET_SDK_BUMP, "pkcs", "8.0.427", fix_type=FixType.DOTNET_SDK))
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "failed" and "latest release" in a.detail
+
+
+def test_unit_test_failure_on_ci_does_not_claim_the_worktree_was_kept(repo, monkeypatch):
+    monkeypatch.setenv("BUILD_URL", "https://jenkins/job/x/1/")
+    shell = Shell({"python3 -m nose2": lambda cmd, cwd: (1, "FAILED\n")})
+    deps = deps_for(repo, shell)
+    state = applied_state(repo, deps)
+    assert "could not be preserved" in fixing.unit_tests(state, deps)["stop_reason"]
+
+
+def test_coverage_drop_relabels_the_fixes(repo):
+    deps = deps_for(repo, coverage_shell(branch=79.5, base=80.1))
+    row = Finding(cve_id="CVE-1", severity="high", package="mocha", version="1.0", fix_status="fixed in 11.7.6",
+                  path="")
+    row = row.model_copy(update={"classification": classify(row).model_copy(
+        update={"fix_type": FixType.NPM_DIRECT, "pending": []})})
+    state = prepared(repo, deps, plan(Recipe.NPM_DIRECT_BUMP, "mocha", "11.7.6", fix_type=FixType.NPM_DIRECT),
+                     findings=[row])
+    state = state.model_copy(update=fixing.apply_fixes(state, deps))
+    out = fixing.coverage_gate(state, deps)
+    assert out["findings"][0].classification.label is Label.NOT_LANDED
+
+
+def test_ls_remote_errors_are_not_read_as_absent(tmp_path):
+    def run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 128 if "ls-remote" in cmd else 1, "", "network down")
+    with pytest.raises(gitops.GitError):
+        gitops.branch_exists(run, tmp_path, "CVE-fixes_2026-12-07")
+
+
+def test_a_leftover_worktree_directory_does_not_block_a_new_branch(repo):
+    deps = deps_for(repo)
+    today = deps.now().date().isoformat()
+    stale = repo / ".worktrees" / f"CVE-fixes_{today}"
+    stale.mkdir(parents=True)
+    (stale / "junk").write_text("x")
+    out = fixing.prepare_branch(RunState(), deps)
+    assert (repo / ".worktrees" / out["fix_branch"] / "Dockerfile").exists()
