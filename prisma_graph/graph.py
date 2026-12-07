@@ -19,7 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
-from prisma_graph.nodes import acquisition, report
+from prisma_graph.nodes import acquisition, classification, report
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
 REPORT = "report"
@@ -85,6 +85,7 @@ NODES = {
     "fetch_scan": acquisition.fetch_scan,
     "freshness_gate": acquisition.freshness_gate,
     "identify_master_build": acquisition.identify_master_build,
+    "classify_findings": classification.classify_findings,
     REPORT: report.report,
 }
 
@@ -109,7 +110,9 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None):
     g.add_conditional_edges("fetch_scan", _next_or_report("freshness_gate"), ["freshness_gate", REPORT])
     g.add_conditional_edges("freshness_gate", route_after_freshness,
                             ["trigger_scan", "identify_master_build", REPORT])
-    g.add_conditional_edges("identify_master_build", _next_or_report(REPORT), [REPORT])
+    g.add_conditional_edges("identify_master_build", _next_or_report("classify_findings"),
+                            ["classify_findings", REPORT])
+    g.add_conditional_edges("classify_findings", _next_or_report(REPORT), [REPORT])
     g.add_edge(REPORT, END)
 
     return g.compile(

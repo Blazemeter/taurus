@@ -14,6 +14,7 @@ import uuid
 from prisma_graph.config import Credentials, load_config
 from prisma_graph.deps import Deps, build_deps
 from prisma_graph.graph import NODES, build_graph
+from prisma_graph.nodes.report import render_table
 from prisma_graph.guard import Action, WriteGuard
 from prisma_graph.state import RunState
 
@@ -31,6 +32,8 @@ def main(argv=None) -> int:
                      help="allow one write action while in dry-run; repeatable")
     run.add_argument("--scan", type=int, metavar="BUILD",
                      help="use this prisma-cloud-ondemand-scan build as the baseline (skips the age checks)")
+    run.add_argument("--table", action="store_true",
+                     help="print the full per-finding table (severity order) in the report")
     run.add_argument("--stop-after", choices=list(NODES), metavar="STEP",
                      help="pause the run after this step; one of: " + ", ".join(NODES))
 
@@ -55,6 +58,8 @@ def main(argv=None) -> int:
                     print(line, flush=True)
     snapshot = app.get_state(thread)
     final = RunState(**snapshot.values)
+    if args.table and final.findings:
+        print("\n".join(render_table(final.findings)))
     if snapshot.next:
         print(f"paused after {args.stop_after} (--stop-after); next step would be: {', '.join(snapshot.next)}")
     return 1 if final.stop_reason else 0

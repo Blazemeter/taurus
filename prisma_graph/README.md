@@ -24,6 +24,13 @@ production path until this graph has been verified against it.
   explicitly), it's excluded from the Docker build context (`.dockerignore`), and it
   isn't measured by codecov (`--source=bzt`).
 
+## Rules and notes
+
+Classification rules and the run's flow are code (`classify.py`, `graph.py`). A lesson
+that changes them is a code change in the PR. `vulnerability_history.md` holds only fix
+reasoning (what was tried, why it fails, what to do instead) and is read by the steps
+that use a model, which must not repeat an approach it records as not working.
+
 ## Use
 
 ```bash
@@ -44,6 +51,7 @@ Testing flags for `run` (they combine):
 | `--live` | Turn dry-run off (publishing still needs a human approval) |
 | `--stop-after <step>` | Pause after that step and print the step that would run next. If the run never reaches it, it runs to the end |
 | `--scan <build#>` | Use that `prisma-cloud-ondemand-scan` build as the baseline. Skips the 24h and push-time checks; the freshness gate still runs |
+| `--table` | Print the full per-finding table in the report (severity, then CVSS order) |
 
 `jenkins_trigger` covers every Jenkins job the run triggers: the baseline scan and
 `taurus-branch-builder`. The equivalent of telling the skill "don't push, don't create
@@ -64,8 +72,8 @@ Run commands from the repository root. Credentials: `JENKINS_USERNAME`, `JENKINS
 |---|---|---|
 | 0 | Scaffolding: config, model factory, write guard, state, stub graph, CLI with `--stop-after` | done |
 | 1 | Scan acquisition (skill steps 1–4), plus `--scan <build#>` | done; the live trigger path is not yet run against real Jenkins |
-| 2 | Deterministic classification and counting (steps 5–6) | next |
-| 3 | Evidence gatherers and the rebuild-clearable gate; read-only report and shadow run | |
+| 2 | Deterministic classification and counting (steps 5–6). Counts are provisional until phase 3 resolves the pending evidence | done |
+| 3 | Evidence gatherers and the rebuild-clearable gate; read-only report and shadow run | next |
 | 4 | Fix authoring, unit tests and coverage gate (steps 7–11) | |
 | 5 | Review and push (steps 12–13) | |
 | 6 | Branch build, re-scan and decision gate (steps 14–15) | |

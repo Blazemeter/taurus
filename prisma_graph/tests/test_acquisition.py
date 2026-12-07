@@ -369,3 +369,31 @@ def test_push_line_needs_the_exact_unstable_tag():
     line = "[2026-12-03T12:58:45.719Z] foo-unstable: digest: " + NEW_MANIFEST + " size: 1"
     assert _PUSH_LINE.findall(line) == []
     assert _PUSH_LINE.findall(line.replace("foo-unstable", "unstable")) == [NEW_MANIFEST]
+
+
+# ---------------------------------------------------------------- phase 2: classification in the run
+
+def test_full_run_classifies_every_finding_and_reports_the_step5_headline():
+    http = artifacts(world(scans=[VALID_SCAN]), 391, csv=sample_csv())
+    final, _ = run_graph(make_deps(http=http))
+    assert all(x.classification is not None for x in final.findings)
+    assert final.counts.raw_total == 5 and final.counts.provisional
+    headline = [l for l in final.log if "Fixable in taurus, this run:" in l]
+    assert headline and "(provisional - evidence pending)" in headline[0]
+    report_lines = [l for l in final.log if l.startswith("report:")]
+    assert report_lines.index(headline[0]) < next(i for i, l in enumerate(report_lines) if "raw scan rows" in l)
+
+
+def test_stopped_run_never_classifies():
+    old = scan_build(390, "2026-12-03T10:35:18Z")
+    final, _ = run_graph(make_deps(http=world(scans=[old])))
+    assert final.counts is None and not any(l.startswith("classify_findings") for l in final.log)
+
+
+def test_table_lists_every_finding_in_severity_order_outside_the_log():
+    from prisma_graph.nodes.report import render_table
+    http = artifacts(world(scans=[VALID_SCAN]), 391, csv=sample_csv())
+    final, _ = run_graph(make_deps(http=http))
+    rows = render_table(final.findings)[1:]
+    assert len(rows) == 5 and rows[0].split(" | ")[1] == "critical"
+    assert not any(" | " in l for l in final.log)          # the table is not checkpointed

@@ -9,7 +9,7 @@ from __future__ import annotations
 import operator
 from datetime import datetime
 from enum import Enum
-from typing import Annotated, List, Optional
+from typing import Annotated, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -73,6 +73,69 @@ class MasterBuild(BaseModel):
     finished_at: datetime
 
 
+class Bucket(str, Enum):
+    FIXABLE = "X"              # fixable in taurus (in scope, a fix exists)
+    NOT_ACTIONABLE = "Z"       # not actionable in this repo
+    UNCLASSIFIED = "?"         # no rule matched; needs a human or the Phase-3 LLM step
+
+
+class Label(str, Enum):
+    """SKILL.md step 5 reason vocabulary - exactly these labels."""
+    # X - Y
+    REBUILD_CLEARABLE = "rebuild-clearable"
+    NOT_LANDED = "not-landed"
+    RUNTIME_PATCHED = "runtime-patched"
+    MAJOR_JUMP = "major-jump"
+    SETUPTOOLS_PIN = "setuptools-pin"
+    UPSTREAM_NOT_BUNDLED = "upstream-not-bundled"
+    LOW_VALUE = "low-value"
+    INCONCLUSIVE = "inconclusive"
+    PRE_PR_RECHECK = "pre-pr-recheck"
+    # Z
+    JMETER_GATLING = "jmeter-gatling"
+    K6_INTERNAL = "k6-internal"
+    JDK_LATER_MAJOR = "jdk-later-major"
+    DISTRO_PIP = "distro-pip"
+    NO_RELEASED_PATCH = "no-released-patch"
+    UBUNTU_ESM = "ubuntu-esm"
+    DOTNET_NO_SERVICING = "dotnet-no-servicing"
+
+
+class FixType(str, Enum):
+    NPM_OVERRIDE_NEWMAN = "npm-override-newman"
+    NPM_OVERRIDE_MOCHA = "npm-override-mocha"
+    NPM_DIRECT = "npm-direct"
+    JARTOOL = "jartool"
+    NPM_INTERNAL = "npm-internal"
+    RUBY_GEM = "ruby-gem"
+    DOTNET_SDK = "dotnet-sdk"
+    OS_PACKAGE = "os-package"
+    PYTHON_BZT_TOOLS = "python-bzt-tools"       # /root/.bzt/python-packages (case 6)
+    PYTHON_REQUIREMENTS = "python-requirements"  # /usr/local/lib/python3.x (cases 1-3)
+    PYTHON_SETUPTOOLS_VENDORED = "python-setuptools-vendored"  # case 4
+    PYTHON_DISTRO = "python-distro"             # /usr/lib/python3/dist-packages (case 5)
+
+
+class Pending(str, Enum):
+    """Evidence a later phase must gather before the verdict is final."""
+    R_GATE = "r-gate"                    # category-4 provenance + build-start date test
+    NPM_LOCKFILE = "npm-lockfile"        # does the latest npm 11.x bundle the fix? (R vs upstream-not-bundled)
+    DOTNET_SERVICING = "dotnet-servicing"  # does a newer SDK fix it in the flagged file?
+    UBUNTU_FEED = "ubuntu-feed"          # needed/deferred/ESM OS rows: released in noble security/updates?
+    OSV = "osv"                          # needed/open npm/PyPI/Maven rows: does a fixed version exist?
+    NODEJS_UPSTREAM = "nodejs-upstream"  # NodeSource nodejs rows: is the installed version past the Node.js fix?
+
+
+class Classification(BaseModel):
+    bucket: Bucket
+    category: str                      # "0", "1", "2", "3", "none" (no released patch) or "?"
+    label: Optional[Label] = None      # final for Z; for X it comes from later phases
+    fix_type: Optional[FixType] = None
+    fixed_versions: List[str] = Field(default_factory=list)
+    pending: List[Pending] = Field(default_factory=list)
+    note: str = ""
+
+
 class Finding(BaseModel):
     """One scan row. `package` is Prisma's Source Package (a SOURCE name for OS packages).
     Other CSV columns stay in `raw` until a phase needs them."""
@@ -85,15 +148,25 @@ class Finding(BaseModel):
     fix_status: str = ""
     path: str = ""
     raw: dict = Field(default_factory=dict)
+    classification: Optional[Classification] = None
 
 
 class Counts(BaseModel):
-    """Distinct-CVE counts for reporting (SKILL.md step 5)."""
+    """Distinct-CVE counts for reporting (SKILL.md step 5). A CVE with any X occurrence counts
+    in X; Z holds CVEs with no X occurrence, so X and Z partition the distinct CVEs (the raw
+    total counts per occurrence and is context only). `provisional` until the evidence
+    phases have resolved every pending item."""
 
     fixable: int = 0              # X
     fixed: int = 0                # Y
     rebuild_clearable: int = 0    # R, a labelled subset of X - Y
     not_actionable: int = 0       # Z
+    unclassified: int = 0
+    z_breakdown: Dict[str, int] = Field(default_factory=dict)
+    pending: Dict[str, int] = Field(default_factory=dict)
+    raw_total: int = 0
+    raw_by_severity: Dict[str, int] = Field(default_factory=dict)
+    provisional: bool = True
 
 
 class RunState(BaseModel):
