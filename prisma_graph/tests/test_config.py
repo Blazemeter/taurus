@@ -25,12 +25,13 @@ def test_node_overrides(tmp_path):
         "  a: openai:x\n"
         "  b: {model: 'openai:y', base_url: 'http://h/v1', api_key_env: K}\n"
         "jenkins: {url: u, scan_job: s, branch_builder_job: b, master_job: m}\n"
+        "github: {repo: o/r}\n"
         "image: {repository: r, tag: t}\n"
         "polling: {queue_interval_s: 1, scan_interval_s: 1, scan_hung_after_s: 1, queue_timeout_s: 1}\n"
         "baseline: {max_age_hours: 24}\n"
         "evidence: {npm_tool_dirs: {}, npm_simulation_timeout_s: 1, ubuntu_feed_workers: 1, ubuntu_feed_budget_s: 1}\n"
         "fixes: {branch_prefix: b, base: origin/master, test_command: [t], coverage_command: [c], coverage_report: [r],"
-        " test_timeout_s: 1, edit_agent_max_turns: 1, diff_budget_lines: 1}\n"
+        " test_timeout_s: 1, edit_agent_max_turns: 1, diff_budget_lines: 1, review_diff_budget_lines: 1}\n"
     )
     cfg = load_config(path)
     assert cfg.model_for("a").model == "openai:x"
@@ -58,12 +59,13 @@ def _write_config(tmp_path, head):
     path.write_text(
         head +
         "jenkins: {url: u, scan_job: s, branch_builder_job: b, master_job: m}\n"
+        "github: {repo: o/r}\n"
         "image: {repository: r, tag: t}\n"
         "polling: {queue_interval_s: 1, scan_interval_s: 1, scan_hung_after_s: 1, queue_timeout_s: 1}\n"
         "baseline: {max_age_hours: 24}\n"
         "evidence: {npm_tool_dirs: {}, npm_simulation_timeout_s: 1, ubuntu_feed_workers: 1, ubuntu_feed_budget_s: 1}\n"
         "fixes: {branch_prefix: b, base: origin/master, test_command: [t], coverage_command: [c], coverage_report: [r],"
-        " test_timeout_s: 1, edit_agent_max_turns: 1, diff_budget_lines: 1}\n"
+        " test_timeout_s: 1, edit_agent_max_turns: 1, diff_budget_lines: 1, review_diff_budget_lines: 1}\n"
     )
     return load_config(path)
 

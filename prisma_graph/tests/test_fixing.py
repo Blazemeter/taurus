@@ -235,13 +235,17 @@ def test_full_run_plans_applies_tests_and_commits_locally(repo):
            '01-Dec-2026 10:00:00 UTC,/usr/local/lib/python3.12/dist-packages/urllib3-2.8.0.dist-info')
     http = artifacts(world(scans=[scan_build(391, "2026-12-03T23:34:12Z")]), 391, csv=f"{header}\n{row}\n")
     llm = FakeLLM({"plan_fixes": {"decisions": [{"group": "g1", "action": "apply", "recipe": "requirements-pin",
-                                                 "target_version": "2.9.0", "reason": "patch bump of the == pin"}]}})
+                                                 "target_version": "2.9.0", "reason": "patch bump of the == pin"}]},
+                   "review_fix": [AIMessage(content='{"comments": []}')]})
     shell = Shell({"python3 -m nose2": lambda cmd, cwd: (0, "Ran 1 test\nOK\n")})
     deps = make_deps(http=http, run=shell, llm=llm)
     deps.repo_root = repo
     final, _ = run_graph(deps)
 
-    assert final.stop_reason is None and final.tests_passed and final.fix_commit
+    # dry-run: everything up to the push runs; the push itself is blocked by the write guard
+    assert final.stop_reason == f"dry-run: blocked git_push ({final.fix_branch} -> origin)"
+    assert final.tests_passed and final.fix_commit and not final.pushed
+    assert f"refs/heads/{final.fix_branch}" not in git(repo, "ls-remote", "origin")
     assert [a.outcome for a in final.applied] == ["applied"]
     wt = repo / ".worktrees" / final.fix_branch
     assert "urllib3==2.9.0" in (wt / "requirements.txt").read_text()
@@ -396,3 +400,32 @@ def test_a_leftover_worktree_directory_does_not_block_a_new_branch(repo):
     (stale / "junk").write_text("x")
     out = fixing.prepare_branch(RunState(), deps)
     assert (repo / ".worktrees" / out["fix_branch"] / "Dockerfile").exists()
+
+
+def test_full_run_amends_an_accepted_review_change_before_the_push(repo):
+    from prisma_graph.tests.fakes import artifacts, sample_csv, scan_build, world
+    from prisma_graph.tests.helpers import run_graph
+    header = sample_csv().splitlines()[0]
+    row = ('blazemeter/taurus,unstable,sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd,'
+           'Ubuntu 24.04.5 LTS,CVE-2026-777,1,high,urllib3,2.8.0,7.5,fixed in 2.9.0,,,'
+           '01-Dec-2026 10:00:00 UTC,/usr/local/lib/python3.12/dist-packages/urllib3-2.8.0.dist-info')
+    http = artifacts(world(scans=[scan_build(391, "2026-12-03T23:34:12Z")]), 391, csv=f"{header}\n{row}\n")
+    review_json = ('{"comments": [{"file": "requirements.txt", "severity": "minor", '
+                   '"issue": "name the CVE next to the pin", "suggestion": "add a comment"}]}')
+    llm = FakeLLM({
+        "plan_fixes": {"decisions": [{"group": "g1", "action": "apply", "recipe": "requirements-pin",
+                                      "target_version": "2.9.0", "reason": "patch bump"}]},
+        "review_fix": [AIMessage(content=review_json)],
+        "triage_review": {"decisions": [{"id": "r1", "decision": "change", "justification": "traceability"}]},
+        "edit_fix": [call("replace_in_file", path="requirements.txt", old="urllib3==2.9.0",
+                          new="urllib3==2.9.0  # CVE-2026-777"), AIMessage(content="DONE: noted the CVE")]})
+    shell = Shell({"python3 -m nose2": lambda cmd, cwd: (0, "OK\n")})
+    deps = make_deps(http=http, run=shell, llm=llm)
+    deps.repo_root = repo
+    final, _ = run_graph(deps)
+    wt = repo / ".worktrees" / final.fix_branch
+    assert "urllib3==2.9.0  # CVE-2026-777" in git(wt, "show", "HEAD:requirements.txt")
+    assert git(wt, "rev-list", "--count", "HEAD", "^origin/master").strip() == "1"       # amended, one commit
+    assert final.stop_reason == f"dry-run: blocked git_push ({final.fix_branch} -> origin)" and not final.pushed
+    assert any(l.startswith("report:   r1 [minor] requirements.txt: change - applied") for l in final.log)
+    assert "report: push: not pushed" in final.log

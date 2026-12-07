@@ -20,7 +20,7 @@ from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
 from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing,
-                                plan, report)
+                                plan, report, review)
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
 REPORT = "report"
@@ -84,6 +84,13 @@ def route_after_apply(state: RunState) -> str:
     return "unit_tests" if fixing.any_applied(state) else "recount"
 
 
+def route_after_reuse_check(state: RunState) -> str:
+    """SKILL.md Ruby step 2: a fix an awaiting branch already carries continues as a no-fix run."""
+    if _stopped(state) or review.skipped_by_ruby_rule(state):
+        return "recount"
+    return "review_fix"
+
+
 def _next_or_recount(target: str):
     def route(state: RunState) -> str:
         return "recount" if _stopped(state) else target
@@ -117,6 +124,11 @@ NODES = {
     "unit_tests": fixing.unit_tests,
     "coverage_gate": fixing.coverage_gate,
     "commit_fix": fixing.commit_fix,
+    "ruby_reuse_check": review.ruby_reuse_check,
+    "review_fix": review.review_fix,
+    "triage_review": review.triage_review,
+    "apply_review": review.apply_review,
+    "push_branch": review.push_branch,
     "recount": evidence.recount,
     REPORT: report.report,
 }
@@ -158,7 +170,13 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None):
     g.add_conditional_edges("apply_fixes", route_after_apply, ["unit_tests", "recount"])
     g.add_conditional_edges("unit_tests", _next_or_recount("coverage_gate"), ["coverage_gate", "recount"])
     g.add_conditional_edges("coverage_gate", _next_or_recount("commit_fix"), ["commit_fix", "recount"])
-    g.add_conditional_edges("commit_fix", _next_or_recount("recount"), ["recount"])
+    g.add_conditional_edges("commit_fix", _next_or_recount("ruby_reuse_check"), ["ruby_reuse_check", "recount"])
+    g.add_conditional_edges("ruby_reuse_check", route_after_reuse_check, ["review_fix", "recount"])
+    # review and push (phase 5)
+    g.add_conditional_edges("review_fix", _next_or_recount("triage_review"), ["triage_review", "recount"])
+    g.add_conditional_edges("triage_review", _next_or_recount("apply_review"), ["apply_review", "recount"])
+    g.add_conditional_edges("apply_review", _next_or_recount("push_branch"), ["push_branch", "recount"])
+    g.add_conditional_edges("push_branch", _next_or_recount("recount"), ["recount"])
     # recount always runs after the evidence steps, then the report
     g.add_edge("recount", REPORT)
     g.add_edge(REPORT, END)

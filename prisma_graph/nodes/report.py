@@ -88,6 +88,18 @@ def report(state: RunState, deps: Deps) -> dict:
             waits = ", ".join(f"{PENDING_TEXT.get(k, k)} {v}" for k, v in c.pending.items())
             lines.append(f"report: findings waiting on evidence: {waits}")
 
+    if state.fix_commit or state.applied:
+        landed = [a for a in state.applied if a.outcome == "applied"]
+        lines.append(f"report: fixes: {len(landed)} applied, {len(state.applied) - len(landed)} not applied"
+                     + (f"; commit {state.fix_commit[:12]} on {state.fix_branch}" if state.fix_commit else ""))
+    if state.review_note:
+        lines.append(f"report: review: {state.review_note}")
+        for c in state.review:
+            lines.append(f"report:   {c.id} [{c.severity}] {c.file}: {c.decision or '-'}"
+                         + (f" - {c.outcome}" if c.outcome else "") + f" ({c.issue[:100]})")
+    if state.fix_commit:
+        lines.append("report: push: " + ("pushed" if state.pushed else "not pushed"))
+
     suppress = [f for f in state.findings if f.classification and "suppression candidate" in f.classification.note]
     if suppress:
         pkgs = sorted({f"{f.package} {f.version}" for f in suppress})

@@ -33,7 +33,8 @@ is binding for the steps that use a model: they must not repeat an approach it r
 not working. It replaces the skill's `vulnerability_history.md` (left untouched until the
 skill is retired).
 
-Model steps: `plan_fixes` (apply or defer, per package; every answer is checked in code) and
+Model steps: `plan_fixes` (apply or defer, per package; every answer is checked in code), `review_fix` /
+`triage_review` (independent review with read-only tools, then change / keep), and
 `edit_fix` (the edit agent for .NET / Ruby / JarTool recipes: read files, replace text in the
 one allowed file, GET allowlisted hosts; no shell). Both run on any model with structured
 output / tool calling; the packaged config sends no `temperature` (claude-opus-5-5 rejects it).
@@ -109,8 +110,8 @@ Run commands from the repository root. Credentials: `JENKINS_USERNAME`, `JENKINS
 | 3b | Evidence: Ubuntu feed re-check (rate-limited, cached, early abort), OS-package rebuild-clearable gate (provenance from the master build log, base image, dependency drag, Launchpad dates) | done |
 | 3c | Evidence: .NET servicing (release cve-list + the flagged file in the new SDK tarball), NodeSource Node.js (security-wg ranges); final counts; suppression candidates in the report; compared with skill run #14 | done |
 | 4 | Fix authoring (steps 7–11): `lessons_learned.md` + the plan step (model decides apply/defer per package, checked in code), fix branch + worktree, deterministic appliers + the edit agent (deny-by-default tools) + diff guard, unit tests, coverage gate, local commit. Not yet: pruning stale temporary fixes (step 7) | done |
-| 5 | Review and push (steps 12–13) | next |
-| 6 | Branch build, re-scan and decision gate (steps 14–15) | |
+| 5 | Review and push (steps 12–13): `review_fix` (reads the commit; read-only `read_file` / `list_dir` inside the fix worktree, no write, fetch or shell), `triage_review` (change / keep with a justification), accepted changes via the edit agent on files already in the commit, unit tests again, amend only when green; `push_branch` behind `git_push`, with the Ruby already-on-an-unmerged-branch rule | done |
+| 6 | Branch build, re-scan and decision gate (steps 14–15) | next |
 | 7 | Delivery: notes, Jira, PR, Copilot, Slack, summary (steps 15–19). Slack must fall back to `stop_reason` when a stop set no `no_pr_note`, so a scheduled run is never silent | |
 | 8 | Jenkins shadow job | |
 | 9 | Model portability evals | |

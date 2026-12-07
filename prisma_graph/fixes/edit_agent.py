@@ -104,6 +104,28 @@ class AgentTools:
             return f"ERROR: {type(exc).__name__}: {exc}"[:500]
 
 
+class ReadOnlyTools:
+    """The reviewer's tools: look, never touch. Same worktree confinement as the edit agent."""
+
+    def __init__(self, worktree: Path):
+        self._files = AgentTools(worktree, allowed="", fetch=lambda url: "REFUSED")
+        self.worktree = self._files.worktree
+
+    def read_file(self, path: str) -> str:
+        return self._files.read_file(path)
+
+    def list_dir(self, path: str = ".") -> str:
+        try:
+            full = self._files._inside(path)
+        except PermissionError as exc:
+            return f"REFUSED: {exc}"
+        if not full.is_dir():
+            return f"ERROR: {path} is not a directory"
+        names = sorted(p.name + ("/" if p.is_dir() else "") for p in full.iterdir()
+                       if p.name not in (".git", ".worktrees", "node_modules"))
+        return "\n".join(names)[:MAX_TOOL_OUTPUT]
+
+
 def _langchain_tools(t: AgentTools):
     from langchain_core.tools import StructuredTool
     return [StructuredTool.from_function(t.read_file, name="read_file", description="Read a repository file."),
@@ -112,29 +134,33 @@ def _langchain_tools(t: AgentTools):
             StructuredTool.from_function(t.fetch_url, name="fetch_url", description="GET an allowlisted URL.")]
 
 
-def run_edit_agent(model, goal: str, allowed: str, facts: str, lessons: str, tools: AgentTools,
-                   max_turns: int = 25) -> Tuple[str, str, int]:
-    """Drive the tool loop. Returns (outcome 'done'|'blocked'|'incomplete', final text, turns)."""
+def read_only_tools(t: ReadOnlyTools):
+    from langchain_core.tools import StructuredTool
+    return [StructuredTool.from_function(t.read_file, name="read_file",
+                                         description="Read a repository file (path relative to the repo root)."),
+            StructuredTool.from_function(t.list_dir, name="list_dir",
+                                         description="List a repository directory (path relative to the repo root).")]
+
+
+def _text(content) -> str:
+    return content if isinstance(content, str) else " ".join(
+        p.get("text", "") for p in content if isinstance(p, dict))
+
+
+def run_tool_loop(model, system: str, request: str, lc_tools, max_turns: int) -> Tuple[Optional[str], int]:
+    """A provider-neutral tool loop: the model calls the given tools until it answers without a
+    tool call. Returns (final text, turns); final text is None when it ran out of turns. A tool
+    error (e.g. bad arguments) goes back to the model, so it can correct itself."""
     from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
-    lc_tools = _langchain_tools(tools)
     by_name = {tool.name: tool for tool in lc_tools}
     bound = model.bind_tools(lc_tools)
-    messages = [SystemMessage(SYSTEM.format(goal=goal, allowed=allowed, hosts=", ".join(FETCH_PREFIXES),
-                                            facts=facts, lessons=lessons)),
-                HumanMessage("Apply the fix now.")]
+    messages = [SystemMessage(system), HumanMessage(request)]
     for turn in range(1, max_turns + 1):
         reply = bound.invoke(messages)
         messages.append(reply)
         calls = getattr(reply, "tool_calls", None) or []
         if not calls:
-            text = reply.content if isinstance(reply.content, str) else " ".join(
-                p.get("text", "") for p in reply.content if isinstance(p, dict))
-            last = next((l.strip() for l in reversed(text.strip().splitlines()) if l.strip()), "")
-            if last.startswith("DONE:"):
-                return "done", last[5:].strip(), turn
-            if last.startswith("BLOCKED:"):
-                return "blocked", last[8:].strip(), turn
-            return "incomplete", text.strip()[-300:], turn
+            return _text(reply.content), turn
         for call in calls:
             tool = by_name.get(call["name"])
             try:
@@ -142,4 +168,19 @@ def run_edit_agent(model, goal: str, allowed: str, facts: str, lessons: str, too
             except Exception as exc:  # noqa: BLE001 - e.g. bad arguments: let the model correct itself
                 result = f"ERROR: {type(exc).__name__}: {exc}"[:500]
             messages.append(ToolMessage(content=str(result), tool_call_id=call["id"]))
-    return "incomplete", f"stopped after {max_turns} turns", max_turns
+    return None, max_turns
+
+
+def run_edit_agent(model, goal: str, allowed: str, facts: str, lessons: str, tools: AgentTools,
+                   max_turns: int = 25) -> Tuple[str, str, int]:
+    """Drive the edit agent. Returns (outcome 'done'|'blocked'|'incomplete', final text, turns)."""
+    system = SYSTEM.format(goal=goal, allowed=allowed, hosts=", ".join(FETCH_PREFIXES), facts=facts, lessons=lessons)
+    text, turns = run_tool_loop(model, system, "Apply the fix now.", _langchain_tools(tools), max_turns)
+    if text is None:
+        return "incomplete", f"stopped after {max_turns} turns", max_turns
+    last = next((l.strip() for l in reversed(text.strip().splitlines()) if l.strip()), "")
+    if last.startswith("DONE:"):
+        return "done", last[5:].strip(), turns
+    if last.startswith("BLOCKED:"):
+        return "blocked", last[8:].strip(), turns
+    return "incomplete", text.strip()[-300:], turns

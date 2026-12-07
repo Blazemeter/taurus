@@ -215,6 +215,8 @@ class _FakeModel:
             def invoke(self, messages):
                 owner.calls.append((node, list(messages)))
                 script = owner.answers.get(node)
+                if isinstance(script, BaseException):
+                    raise script
                 if not script:
                     raise AssertionError(f"no scripted LLM turn left for node {node!r}")
                 return script.pop(0)

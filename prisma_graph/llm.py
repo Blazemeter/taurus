@@ -44,12 +44,28 @@ def get_chat_model(config: Config, node: str) -> BaseChatModel:
 
 
 def _json_from_text(text: str) -> dict:
-    """The JSON object in a model's text answer (bare, or inside a ```json fence)."""
+    """The JSON object in a model's text answer: a ```json fence if there is one, otherwise the
+    longest JSON object found anywhere in the text. Prose around it may contain braces of its
+    own (`${RBENV_ROOT}`, `{a}`), so every `{` is tried, not just the first."""
     import json
     import re
     fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    raw = fenced.group(1) if fenced else text[text.find("{"): text.rfind("}") + 1]
-    return json.loads(raw)
+    if fenced:
+        try:
+            return json.loads(fenced.group(1))
+        except ValueError:
+            pass
+    decoder, best = json.JSONDecoder(), None
+    for at in (m.start() for m in re.finditer(r"\{", text)):
+        try:
+            obj, end = decoder.raw_decode(text, at)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and (best is None or end - at > best[0]):
+            best = (end - at, obj)
+    if best is None:
+        raise ValueError("no JSON object in the answer")
+    return best[1]
 
 
 def structured(model, schema, messages):

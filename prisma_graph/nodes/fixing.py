@@ -248,9 +248,28 @@ def coverage_gate(state: RunState, deps: Deps) -> dict:
     """SKILL.md step 10: any net coverage drop over bzt/ fails `codecov/project`; detect it
     locally. Only when a bzt/**/*.py file changed (CI measures --source=bzt)."""
     changed = sorted({f for a in state.applied if a.outcome == "applied" for f in a.files})
-    if not any(f.startswith("bzt/") and f.endswith(".py") for f in changed):
+    if not touches_bzt_python(changed):
         return {"coverage": "skipped (no bzt/**/*.py changed)", "log": ["coverage_gate: skipped, no bzt/*.py changed"]}
-    cfg, wt = deps.config.fixes, Path(state.worktree)
+    results, invalid = compare_coverage(deps, Path(state.worktree))
+    if invalid:
+        return {"coverage": f"INVALID ({invalid})", "caveats": [f"coverage gate invalid: {invalid}"],
+                "log": [f"coverage_gate: invalid - {invalid}"]}
+    text = f"base {results['base']}% -> branch {results['branch']}%"
+    if results["branch"] < results["base"]:
+        applied = {a.group: a for a in state.applied if a.outcome == "applied"}
+        return {"coverage": text, "findings": _mark(state, applied, Label.NOT_LANDED, f"coverage gate ({text}): "),
+                "stop_reason": f"coverage drops ({text}): codecov/project would block the PR; "
+                "add or extend a unit test before pushing", "log": [f"coverage_gate: DROP {text}"]}
+    return {"coverage": text, "log": [f"coverage_gate: ok {text}"]}
+
+
+def touches_bzt_python(files) -> bool:
+    return any(f.startswith("bzt/") and f.endswith(".py") for f in files)
+
+
+def compare_coverage(deps: Deps, wt: Path):
+    """({'branch': pct, 'base': pct}, None) or ({}, why the comparison is invalid)."""
+    cfg = deps.config.fixes
     base = deps.repo_root / ".worktrees" / "coverage-base"
     gitops.clear_stale_worktree(deps.run, deps.repo_root, base)
     gitops.git(deps.run, deps.repo_root, "worktree", "add", "--detach", str(base), cfg.base)
@@ -262,19 +281,11 @@ def coverage_gate(state: RunState, deps: Deps) -> dict:
             m = _TOTAL.search(report)
             files = [l.split()[0] for l in report.splitlines()[2:6] if l.strip() and not l.startswith(("-", "TOTAL"))]
             if not m or any(not f.startswith("bzt/") for f in files):
-                return {"coverage": f"INVALID ({name} report is not over the worktree's bzt/)",
-                        "caveats": [f"coverage gate invalid: the {name} report does not measure the worktree's bzt/"],
-                        "log": [f"coverage_gate: invalid {name} report"]}
+                return {}, f"the {name} report does not measure the worktree's bzt/"
             results[name] = float(m.group(1))
+        return results, None
     finally:
         gitops.git(deps.run, deps.repo_root, "worktree", "remove", "--force", str(base), check=False)
-    text = f"base {results['base']}% -> branch {results['branch']}%"
-    if results["branch"] < results["base"]:
-        applied = {a.group: a for a in state.applied if a.outcome == "applied"}
-        return {"coverage": text, "findings": _mark(state, applied, Label.NOT_LANDED, f"coverage gate ({text}): "),
-                "stop_reason": f"coverage drops ({text}): codecov/project would block the PR; "
-                "add or extend a unit test before pushing", "log": [f"coverage_gate: DROP {text}"]}
-    return {"coverage": text, "log": [f"coverage_gate: ok {text}"]}
 
 
 # ---------------------------------------------------------------------------------- step 11

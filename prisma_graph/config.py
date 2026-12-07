@@ -33,6 +33,11 @@ class JenkinsConfig:
 
 
 @dataclass(frozen=True)
+class GithubConfig:
+    repo: str            # owner/name of the repository fix branches and PRs live in
+
+
+@dataclass(frozen=True)
 class ImageConfig:
     repository: str
     tag: str
@@ -70,6 +75,7 @@ class FixesConfig:
     test_timeout_s: int
     edit_agent_max_turns: int
     diff_budget_lines: int
+    review_diff_budget_lines: int      # an accepted review change may touch at most this many lines
 
 
 @dataclass(frozen=True)
@@ -83,6 +89,7 @@ class Config:
     temperature: Optional[float]   # None: never sent, the provider's default applies
     nodes: Dict[str, ModelSpec]
     jenkins: JenkinsConfig
+    github: GithubConfig
     image: ImageConfig
     polling: PollingConfig
     baseline: BaselineConfig
@@ -128,6 +135,7 @@ def load_config(path: Optional[Path] = None) -> Config:
         temperature=temperature,
         nodes=nodes,
         jenkins=JenkinsConfig(**raw["jenkins"]),
+        github=GithubConfig(**raw["github"]),
         image=ImageConfig(**raw["image"]),
         polling=PollingConfig(**raw["polling"]),
         baseline=BaselineConfig(**raw["baseline"]),

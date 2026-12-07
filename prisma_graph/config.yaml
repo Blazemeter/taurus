@@ -11,6 +11,8 @@
 #       base_url: http://localhost:8000/v1
 #       api_key_env: LOCAL_LLM_API_KEY   # name of the env var holding the key
 #
+# For a more independent review, give `review_fix` a different model than `plan_fixes`.
+#
 # Nodes not listed use default_model. No temperature is sent unless set: some models reject
 # it (claude-opus-5-5 returns 400 "`temperature` is deprecated for this model"). Set a global
 # `temperature:` or a node's own for models that accept it.
@@ -22,6 +24,9 @@ jenkins:
   scan_job: prisma-cloud-ondemand-scan
   branch_builder_job: taurus-branch-builder
   master_job: taurus-community-master
+
+github:
+  repo: Blazemeter/taurus
 
 image:
   repository: blazemeter/taurus
@@ -55,3 +60,4 @@ fixes:
   test_timeout_s: 3600
   edit_agent_max_turns: 25
   diff_budget_lines: 400
+  review_diff_budget_lines: 60

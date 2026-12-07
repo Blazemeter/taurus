@@ -202,6 +202,18 @@ class AppliedFix(BaseModel):
     detail: str = ""
 
 
+class ReviewComment(BaseModel):
+    """One reviewer comment on the fix commit, and the triage decision on it (SKILL.md step 12)."""
+    id: str
+    file: str
+    severity: Literal["critical", "important", "minor"]
+    issue: str
+    suggestion: str = ""
+    decision: Optional[Literal["change", "keep"]] = None
+    justification: str = ""
+    outcome: str = ""            # what happened when a "change" was applied
+
+
 class Counts(BaseModel):
     """Distinct-CVE counts for reporting (SKILL.md step 5). A CVE with any X occurrence counts
     in X; Z holds CVEs with no X occurrence, so X and Z partition the distinct CVEs (the raw
@@ -242,6 +254,11 @@ class RunState(BaseModel):
     tests_passed: Optional[bool] = None
     coverage: Optional[str] = None            # "base X% -> branch Y%" or why the gate was skipped
     fix_commit: Optional[str] = None
+
+    # review and push (phase 5)
+    review: List[ReviewComment] = Field(default_factory=list)
+    review_note: str = ""                     # for the PR body: which reviewer ran, or why none did
+    pushed: bool = False
 
     # reporting and delivery (later phases)
     counts: Optional[Counts] = None
