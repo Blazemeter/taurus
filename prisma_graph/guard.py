@@ -20,10 +20,18 @@ class Action(str, Enum):
     PUBLISH = "publish"                   # taurus-community-master; also needs a human approval interrupt
 
 
+DRY_RUN_PREFIX = "dry-run: blocked "
+
+
+def is_dry_run_block(message: str) -> bool:
+    """A stop or delivery error that is a write the dry-run guard blocked."""
+    return message.startswith(DRY_RUN_PREFIX)
+
+
 class DryRunBlocked(RuntimeError):
     def __init__(self, action: Action, detail: str = ""):
         self.action = action
-        super().__init__(f"dry-run: blocked {action.value}" + (f" ({detail})" if detail else ""))
+        super().__init__(f"{DRY_RUN_PREFIX}{action.value}" + (f" ({detail})" if detail else ""))
 
 
 class WriteGuard:

@@ -73,6 +73,18 @@ Testing flags for `run` (they combine):
 | `--stop-after <step>` | Pause after that step and print the step that would run next. If the run never reaches it, it runs to the end |
 | `--scan <build#>` | Use that `prisma-cloud-ondemand-scan` build as the baseline. Skips the 24h and push-time checks; the freshness gate still runs |
 | `--table` | Print the full per-finding table in the report (severity, then CVSS order) |
+| `--model <provider:model>` | Override `default_model` (nodes with their own model in the config keep it) |
+| `--state-file <path>` | Keep the run's checkpoints in a SQLite file (no credentials are stored) |
+| `--resume` | Continue the run in `--state-file` from where it paused, in a new process |
+
+`--stop-before <step>` pauses before a step instead (it runs on `--resume`). Both can be
+repeated. Exit codes: 0 finished or paused, including a run that ended at a write the dry-run
+guard blocked; 3 the run stopped, or its delivery failed, for another reported reason; 1 an
+error; 2 bad arguments.
+
+The run reads `Dockerfile`, `requirements.txt` and `bzt/modules/services.py` from the fix base
+(`origin/master`, fetched first), not from the checkout: fixes are applied on the base, and the
+checkout may be another branch.
 
 The evidence steps read public services (npm registry, PyPI, OSV, GitHub, the Ubuntu CVE
 feed, Launchpad, nodejs.org, NodeSource, dotnet release metadata), the master build log,
@@ -99,6 +111,27 @@ A step that hits a blocked action stops the run with the reason, and the report 
 Run commands from the repository root. Credentials: `JENKINS_USERNAME`, `JENKINS_TOKEN`,
 `GITHUB_TOKEN` (required). `SLACK_BOT_TOKEN` and `SLACK_SPARTA_CHANNEL_ID` are optional.
 
+## Jenkins
+
+`Jenkinsfile-vulnerability-graph` runs the graph as a shadow of `taurus-vulnerability-ai`
+(the skill job), on the same agent. Each stage is one process (`prisma_graph/jenkins/run-stage.sh`)
+continuing the same run through a state file:
+
+| Stage | Credentials | Runs |
+|---|---|---|
+| fix | Jenkins, GitHub, model key | scan, evidence, fix, unit tests, review; never pushes |
+| push | Jenkins, GitHub (fresh), model key | push and trigger the branch build; or the delivery of a run that ended early (nothing to fix, a rejected fix, a blocked push or trigger) |
+| wait | Jenkins | wait for the `taurus-branch-builder` build |
+| deliver | Jenkins, GitHub (fresh), model key | branch scan, decision gate, lesson, delivery, report |
+
+Every GitHub write happens in a stage that has just minted its token (a GitHub App token lasts
+about an hour).
+
+Job parameters: `ALLOW_WRITES` (comma-separated `jenkins_trigger`, `git_push`, `pull_request`;
+empty means all blocked), `MODEL` and `SCAN_BUILD`. Scheduled on Thursday 06:00, after the skill
+job, so a dry run reuses that job's scan. Exit 3 marks the build UNSTABLE; any other failure fails it.
+The run's output is archived as `prisma-graph-run.log`.
+
 ## Status
 
 | Phase | Scope | State |
@@ -115,6 +148,6 @@ Run commands from the repository root. Credentials: `JENKINS_USERNAME`, `JENKINS
 | 7 | Delivery (steps 15–19, without Jira and Slack): the lesson step after a failed fix (the write test; a process problem is reported as "code change needed", never written as a lesson), the delivery decision (fix / R-only / notes-only / no PR), the delivery branch and commit (the lesson, or an empty republish commit), the guarded push and PR (short, plain ASCII, in words), republish advice (recommend, never trigger), and the step-18/19 lists and summary. A delivery step's failure or dry-run block goes to `delivery_error` and the report, never hiding the run's own `stop_reason` | done |
 | 7 note | A lesson is committed to `prisma_graph/lessons_learned.md` on the delivery base (`origin/master`). Until `prisma_graph` is merged there, a lesson cannot be delivered: a notes-only PR stops with the reason, an R-only PR goes ahead with an empty republish commit, and the lesson stays in the report | |
 | 7b | Jira and Slack, only after the user confirms. Slack must fall back to `stop_reason` when a stop set no `no_pr_note`, so a scheduled run is never silent | held |
-| 8 | Jenkins shadow job | |
+| 8 | Jenkins shadow job (`Jenkinsfile-vulnerability-graph`, see "Jenkins" below): four stages continued through a SQLite state file, each with only the credentials it uses, every GitHub write in a stage with a fresh token; dry-run by default, `ALLOW_WRITES` for a supervised run; a separate Python 3.13 (uv) for prisma_graph, the agent's Python 3.10 for taurus's unit tests; the base branch fetched with an explicit refspec (a CI checkout fetches only its own branch) and the repo files read from it; The Jenkins job itself is not created yet | done |
 | 9 | Model portability evals | |
 | 10 | Cutover (retire the skill) | |

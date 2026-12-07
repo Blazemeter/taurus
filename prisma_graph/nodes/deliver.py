@@ -25,7 +25,7 @@ from pydantic import BaseModel
 
 from prisma_graph.deps import Deps
 from prisma_graph.fixes import gitops
-from prisma_graph.guard import Action
+from prisma_graph.guard import DRY_RUN_PREFIX, Action
 from prisma_graph.llm import structured
 from prisma_graph.nodes.evidence import _err
 from prisma_graph.nodes.plan import LESSONS
@@ -241,7 +241,7 @@ def prepare_delivery(state: RunState, deps: Deps) -> dict:
         # a dry run shows the PR it would open, and leaves no branch behind
         title, body = pr_text(state, deps)
         names = ", ".join(a.value for a in blocked)
-        return {"delivery_error": f"dry-run: blocked {names}; the {state.delivery.value} PR was not opened",
+        return {"delivery_error": f"{DRY_RUN_PREFIX}{names}; the {state.delivery.value} PR was not opened",
                 "log": [f"prepare_delivery: dry-run PR preview - title: {title}"]
                 + [f"prepare_delivery:   | {line}" for line in body.splitlines()]}
     if state.delivery is PrKind.FIX:

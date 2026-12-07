@@ -10,3 +10,4 @@ langchain-anthropic==1.9.0
 pydantic==2.14.4
 PyYAML==6.0.4
 requests==2.34.2
+langgraph-checkpoint-sqlite==3.1.3

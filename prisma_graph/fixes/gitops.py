@@ -57,7 +57,10 @@ def clear_stale_worktree(run, repo: Path, path: Path) -> None:
 
 
 def create_worktree(run, repo: Path, branch: str, base: str = "origin/master") -> Path:
-    git(run, repo, "fetch", "origin", base.split("/", 1)[1])
+    remote, base_branch = base.split("/", 1)
+    # an explicit refspec: a CI checkout often fetches only its own branch, so a bare
+    # `fetch origin master` would leave origin/master missing or stale
+    git(run, repo, "fetch", remote, f"+refs/heads/{base_branch}:refs/remotes/{remote}/{base_branch}")
     path = repo / ".worktrees" / branch
     clear_stale_worktree(run, repo, path)
     git(run, repo, "worktree", "add", str(path), "-b", branch, base)

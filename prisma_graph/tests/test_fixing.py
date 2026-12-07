@@ -464,3 +464,37 @@ def test_full_run_with_push_and_branch_build_verifies_the_fix(repo):
     assert final.counts.fixed == 1 and final.counts.fixable == 1
     assert "report: Fixable in taurus, this run: 1 detected -> 1 fixed" in final.log
     assert any(l.startswith("report: decision gate: passed") for l in final.log)
+
+
+def test_a_ci_checkout_that_fetched_only_its_own_branch_still_gets_the_base(tmp_path):
+    """Jenkins clones with a refspec for the job's branch only: origin/master must still be fetched."""
+    from prisma_graph.tests.fakes import git_repo
+    origin_clone = git_repo(tmp_path / "a", {"Dockerfile": "FROM x\n"})
+    origin = origin_clone.parent / "origin.git"
+    ci = tmp_path / "ci"
+    subprocess.run(["git", "init", "-q", str(ci)], check=True)
+    for args in (["remote", "add", "origin", str(origin)],
+                 ["config", "remote.origin.fetch", "+refs/heads/job-branch:refs/remotes/origin/job-branch"],
+                 ["fetch", "-q", "origin", "master"], ["checkout", "-q", "FETCH_HEAD"]):
+        subprocess.run(["git", *args], cwd=ci, check=True, capture_output=True)
+    path = gitops.create_worktree(subprocess.run, ci, "CVE-fixes_2026-12-04")
+    assert (path / "Dockerfile").read_text() == "FROM x\n"
+
+
+def test_repo_files_are_read_from_the_fix_base_not_the_checkout(tmp_path):
+    """On Jenkins the checkout is the job's branch; plan and evidence must see origin/master."""
+    from prisma_graph.tests.helpers import make_deps
+    repo = git_repo(tmp_path, {"Dockerfile": "ARG NODE=22\n"})
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True)
+    (other / "Dockerfile").write_text("ARG NODE=24\n")
+    for args in (["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qam", "master moved"],
+                 ["push", "-q", "origin", "master"]):
+        subprocess.run(["git", *args], cwd=other, check=True, capture_output=True)
+    subprocess.run(["git", "checkout", "-q", "-b", "job-branch"], cwd=repo, check=True)
+    deps = make_deps(run=subprocess.run)
+    deps.repo_root, deps.read_from_base = repo, True
+    assert (repo / "Dockerfile").read_text() == "ARG NODE=22\n"        # the stale checkout
+    assert deps.read_repo_file("Dockerfile") == "ARG NODE=24\n"         # what the fix will be applied to
+    deps.read_from_base = False
+    assert deps.read_repo_file("Dockerfile") == "ARG NODE=22\n"

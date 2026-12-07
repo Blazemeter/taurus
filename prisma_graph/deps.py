@@ -50,16 +50,31 @@ class Deps:
     llm: Optional[Callable[[str], object]] = None
     sleep: Callable[[float], None] = field(default=time.sleep)
     now: Callable[[], datetime] = field(default=_utcnow)
+    # read the taurus files the plan and evidence use from the fix base (origin/master) rather
+    # than the checkout: fixes are applied on the base, and the checkout can be another branch
+    # (on Jenkins, the job's own). Off in tests, which read a fixture directory.
+    read_from_base: bool = False
+    _base_fetched: bool = field(default=False, repr=False)
 
     def read_repo_file(self, relative: str) -> str:
-        return (self.repo_root / relative).read_text()
+        if not self.read_from_base:
+            return (self.repo_root / relative).read_text()
+        from prisma_graph.fixes import gitops
+        remote, branch = self.config.fixes.base.split("/", 1)
+        if not self._base_fetched:
+            gitops.git(self.run, self.repo_root, "fetch", "-q", remote,
+                       f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
+            self._base_fetched = True
+        return gitops.git(self.run, self.repo_root, "show", f"{self.config.fixes.base}:{relative}")
 
 
 def build_deps(config: Config, credentials: Credentials, guard: WriteGuard, http=None,
                sleep: Callable[[float], None] = time.sleep, now: Callable[[], datetime] = _utcnow,
                repo_root: Optional[Path] = None, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-               scratch_dir: Optional[Path] = None, llm: Optional[Callable[[str], object]] = None) -> Deps:
-    """Deps with real clients. `http` defaults to a requests.Session."""
+               scratch_dir: Optional[Path] = None, llm: Optional[Callable[[str], object]] = None,
+               read_from_base: Optional[bool] = None) -> Deps:
+    """Deps with real clients. `http` defaults to a requests.Session. Repo files are read from
+    the fix base unless a `repo_root` is given (tests) or `read_from_base` says otherwise."""
     if http is None:
         import requests
         http = requests.Session()
@@ -77,4 +92,5 @@ def build_deps(config: Config, credentials: Credentials, guard: WriteGuard, http
         llm=llm or (lambda node: get_chat_model(config, node)),
         sleep=sleep,
         now=now,
+        read_from_base=(repo_root is None) if read_from_base is None else read_from_base,
     )

@@ -173,11 +173,15 @@ NODES = {
 }
 
 
-def build_graph(deps: Deps, checkpointer=None, stop_after=None):
-    """Compile the graph. `stop_after` names a node to pause the run after (local testing);
-    if the run never reaches that node it simply runs to the end."""
-    if stop_after is not None and stop_after not in NODES:
-        raise ValueError(f"unknown node '{stop_after}'; choose one of: {', '.join(NODES)}")
+def build_graph(deps: Deps, checkpointer=None, stop_after=None, stop_before=None):
+    """Compile the graph. `stop_after` names a node, or a list of nodes, to pause the run after
+    (local testing, or the stage boundaries of the Jenkins job); a node the run never reaches is
+    simply passed by."""
+    stops = [stop_after] if isinstance(stop_after, str) else list(stop_after or [])
+    befores = [stop_before] if isinstance(stop_before, str) else list(stop_before or [])
+    for name in stops + befores:
+        if name not in NODES:
+            raise ValueError(f"unknown node '{name}'; choose one of: {', '.join(NODES)}")
 
     g = StateGraph(RunState)
     for name, fn in NODES.items():
@@ -238,7 +242,8 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None):
 
     return g.compile(
         checkpointer=checkpointer if checkpointer is not None else InMemorySaver(serde=serializer()),
-        interrupt_after=[stop_after] if stop_after else None,
+        interrupt_after=stops or None,
+        interrupt_before=befores or None,
     )
 
 
