@@ -1,0 +1,71 @@
+# prisma_graph
+
+The `prisma-taurus` CVE workflow rebuilt as a LangGraph application. It is being built
+next to the `prisma-taurus` skill (`.claude/skills/prisma-taurus/`), which stays the
+production path until this graph has been verified against it.
+
+## Design rules
+
+- **Model-neutral.** Every LLM call goes through `prisma_graph/llm.py`, which uses
+  LangChain's `init_chat_model`. Models are set per node in `config.yaml` as
+  `provider:model`. Nodes never import a vendor SDK (a test enforces this).
+- **Harness-neutral.** It's a plain Python CLI. It doesn't depend on Claude Code,
+  skills or MCP servers.
+- **Dry-run by default.** Every outward-facing action (Jenkins trigger, push, PR,
+  Jira, Slack) goes through `guard.py`. `--live` turns dry-run off, and `--allow <action>`
+  lets one kind of write through. Publishing (`taurus-community-master`) can never be
+  pre-allowed. It needs a human approval at run time.
+- **Secrets stay out of state.** Credentials come from the environment, live in `Deps`,
+  and are never checkpointed or printed.
+- **Outside the product.** It isn't part of the `bzt` wheel (`setup.py` lists packages
+  explicitly), it's excluded from the Docker build context (`.dockerignore`), and it
+  isn't measured by codecov (`--source=bzt`).
+
+## Use
+
+```bash
+python3 -m venv prisma_graph/.venv
+prisma_graph/.venv/bin/pip install -r prisma_graph/requirements-dev.txt
+
+prisma_graph/.venv/bin/python -m pytest prisma_graph/tests
+prisma_graph/.venv/bin/python -m prisma_graph graph     # print the graph (Mermaid)
+prisma_graph/.venv/bin/python -m prisma_graph run       # dry-run
+```
+
+Testing flags for `run` (they combine):
+
+| Flag | Effect |
+|---|---|
+| *(none)* | Dry-run: every Jenkins trigger, push, PR, Jira and Slack action is blocked |
+| `--allow <action>` | Let one kind of write through while staying in dry-run. Repeatable. Actions: `jenkins_trigger`, `git_push`, `pull_request`, `jira`, `slack` |
+| `--live` | Turn dry-run off (publishing still needs a human approval) |
+| `--stop-after <step>` | Pause after that step and print the step that would run next. If the run never reaches it, it runs to the end |
+
+`jenkins_trigger` covers every Jenkins job the run triggers: the baseline scan and
+`taurus-branch-builder`. The equivalent of telling the skill "don't push, don't create
+Jira, don't post to Slack" (it still runs scans and builds) is:
+
+```bash
+prisma_graph/.venv/bin/python -m prisma_graph run --allow jenkins_trigger
+```
+
+A step that hits a blocked action stops the run with the reason, and the report still runs.
+
+Run commands from the repository root. Credentials: `JENKINS_USERNAME`, `JENKINS_TOKEN`,
+`GITHUB_TOKEN` (required). `SLACK_BOT_TOKEN` and `SLACK_SPARTA_CHANNEL_ID` are optional.
+
+## Status
+
+| Phase | Scope | State |
+|---|---|---|
+| 0 | Scaffolding: config, model factory, write guard, state, stub graph, CLI with `--stop-after` | done |
+| 1 | Scan acquisition (skill steps 1–4), plus `--scan <build#>` | next |
+| 2 | Deterministic classification and counting (steps 5–6) | |
+| 3 | Evidence gatherers and the rebuild-clearable gate; read-only report and shadow run | |
+| 4 | Fix authoring, unit tests and coverage gate (steps 7–11) | |
+| 5 | Review and push (steps 12–13) | |
+| 6 | Branch build, re-scan and decision gate (steps 14–15) | |
+| 7 | Delivery: notes, Jira, PR, Copilot, Slack, summary (steps 15–19) | |
+| 8 | Jenkins shadow job | |
+| 9 | Model portability evals | |
+| 10 | Cutover (retire the skill) | |

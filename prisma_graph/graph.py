@@ -1,0 +1,125 @@
+"""The prisma-taurus graph.
+
+Nodes do the work; the routing functions below are the skill's branch points
+("is there a valid scan?", "is the image fresh?") written as code, so the run
+cannot skip or reorder them. Any node that sets `stop_reason` routes to `report`,
+which always runs last.
+"""
+from __future__ import annotations
+
+import sys
+import traceback
+from functools import partial
+
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.errors import GraphBubbleUp
+from langgraph.graph import END, START, StateGraph
+
+from prisma_graph import state as state_module
+from prisma_graph.deps import Deps
+from prisma_graph.guard import DryRunBlocked
+from prisma_graph.nodes import acquisition, report
+from prisma_graph.state import Freshness, RunState, ScanStatus
+
+REPORT = "report"
+
+
+def _stopped(state: RunState) -> bool:
+    return state.stop_reason is not None
+
+
+def route_after_find_scan(state: RunState) -> str:
+    if _stopped(state):
+        return REPORT
+    if state.scan and state.scan.status.in_progress:
+        return "poll_scan"
+    if state.scan_valid and state.scan and state.scan.status is ScanStatus.SUCCESS:
+        return "fetch_scan"
+    return "trigger_scan"
+
+
+def route_after_freshness(state: RunState) -> str:
+    if _stopped(state):
+        return REPORT
+    if state.freshness is Freshness.STALE:
+        if state.rebaselined:
+            # still stale after the digest re-scan: nothing trustworthy to classify
+            return REPORT
+        return "trigger_scan"   # re-scan by registry manifest digest (a re-baseline, not a retry)
+    return "identify_master_build"
+
+
+def _stop_on_error(name: str, fn):
+    """Node boundary: an exception becomes a stop_reason, so the run still reaches `report`.
+
+    A write the guard blocks (DryRunBlocked) is an expected stop, not a crash. Anything
+    else also prints its traceback to stderr for debugging. LangGraph's own control-flow
+    exceptions (interrupts) pass through untouched.
+    """
+    def run(state: RunState) -> dict:
+        try:
+            return fn(state)
+        except GraphBubbleUp:
+            raise
+        except DryRunBlocked as exc:
+            return {"stop_reason": str(exc), "log": [f"{name}: {exc}"]}
+        except Exception as exc:  # noqa: BLE001 - the boundary is the point
+            traceback.print_exc(file=sys.stderr)
+            message = f"{name} failed: {type(exc).__name__}: {exc}"
+            return {"stop_reason": message, "log": [message]}
+    return run
+
+
+def _next_or_report(target: str):
+    def route(state: RunState) -> str:
+        return REPORT if _stopped(state) else target
+    return route
+
+
+NODES = {
+    "check_credentials": acquisition.check_credentials,
+    "find_valid_scan": acquisition.find_valid_scan,
+    "trigger_scan": acquisition.trigger_scan,
+    "poll_scan": acquisition.poll_scan,
+    "fetch_scan": acquisition.fetch_scan,
+    "freshness_gate": acquisition.freshness_gate,
+    "identify_master_build": acquisition.identify_master_build,
+    REPORT: report.report,
+}
+
+
+def build_graph(deps: Deps, checkpointer=None, stop_after=None):
+    """Compile the graph. `stop_after` names a node to pause the run after (local testing);
+    if the run never reaches that node it simply runs to the end."""
+    if stop_after is not None and stop_after not in NODES:
+        raise ValueError(f"unknown node '{stop_after}'; choose one of: {', '.join(NODES)}")
+
+    g = StateGraph(RunState)
+    for name, fn in NODES.items():
+        g.add_node(name, _stop_on_error(name, partial(fn, deps=deps)))
+
+    g.add_edge(START, "check_credentials")
+    g.add_conditional_edges("check_credentials", _next_or_report("find_valid_scan"),
+                            ["find_valid_scan", REPORT])
+    g.add_conditional_edges("find_valid_scan", route_after_find_scan,
+                            ["poll_scan", "fetch_scan", "trigger_scan", REPORT])
+    g.add_conditional_edges("trigger_scan", _next_or_report("poll_scan"), ["poll_scan", REPORT])
+    g.add_conditional_edges("poll_scan", _next_or_report("fetch_scan"), ["fetch_scan", REPORT])
+    g.add_conditional_edges("fetch_scan", _next_or_report("freshness_gate"), ["freshness_gate", REPORT])
+    g.add_conditional_edges("freshness_gate", route_after_freshness,
+                            ["trigger_scan", "identify_master_build", REPORT])
+    g.add_conditional_edges("identify_master_build", _next_or_report(REPORT), [REPORT])
+    g.add_edge(REPORT, END)
+
+    return g.compile(
+        checkpointer=checkpointer if checkpointer is not None else InMemorySaver(serde=serializer()),
+        interrupt_after=[stop_after] if stop_after else None,
+    )
+
+
+def serializer() -> JsonPlusSerializer:
+    """Checkpoint serializer that may rebuild only our own state types (explicit allowlist)."""
+    allowed = [(state_module.__name__, name) for name, obj in vars(state_module).items()
+               if isinstance(obj, type) and obj.__module__ == state_module.__name__]
+    return JsonPlusSerializer(allowed_msgpack_modules=allowed)

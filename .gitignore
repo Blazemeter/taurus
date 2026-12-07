@@ -36,3 +36,5 @@ bzt/runtest/**
 .specify/feature.json
 /site/dev/
 /site/legacy/
+prisma_graph/.venv/
+.pytest_cache/

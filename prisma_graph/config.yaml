@@ -1,0 +1,33 @@
+# prisma_graph configuration. No secrets here: credentials come from the environment.
+#
+# Models are written "provider:model" and resolved through LangChain's
+# init_chat_model, so switching vendor (or to an open model) is a config change.
+# A node entry can be a plain string or a mapping with extra keyword arguments,
+# e.g. an OpenAI-compatible endpoint:
+#
+#   nodes:
+#     classify_ambiguous:
+#       model: openai:qwen3-235b
+#       base_url: http://localhost:8000/v1
+#       api_key_env: LOCAL_LLM_API_KEY   # name of the env var holding the key
+#
+# Nodes not listed use default_model. `temperature` applies to every node unless the
+# node sets its own; remove it (or set a node's to null) for models that reject it.
+default_model: anthropic:claude-opus-5-5
+temperature: 0
+nodes: {}
+
+jenkins:
+  url: https://blazect-jenkins.blazemeter.com
+  scan_job: prisma-cloud-ondemand-scan
+  branch_builder_job: taurus-branch-builder
+  master_job: taurus-community-master
+
+image:
+  repository: blazemeter/taurus
+  tag: unstable
+
+polling:
+  queue_interval_s: 10
+  scan_interval_s: 20
+  scan_hung_after_s: 900

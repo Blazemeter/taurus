@@ -1,0 +1,144 @@
+"""Configuration and credentials for prisma_graph.
+
+Configuration (models, job names, polling) comes from a YAML file with no secrets.
+Credentials come only from environment variables and are never printed.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import yaml
+
+DEFAULT_CONFIG_PATH = Path(__file__).with_name("config.yaml")
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """One node's model: "provider:model" plus extra init_chat_model kwargs."""
+
+    model: str
+    kwargs: Dict[str, Any] = field(default_factory=dict)
+    api_key_env: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class JenkinsConfig:
+    url: str
+    scan_job: str
+    branch_builder_job: str
+    master_job: str
+
+
+@dataclass(frozen=True)
+class ImageConfig:
+    repository: str
+    tag: str
+
+    @property
+    def ref(self) -> str:
+        return f"{self.repository}:{self.tag}"
+
+
+@dataclass(frozen=True)
+class PollingConfig:
+    queue_interval_s: int
+    scan_interval_s: int
+    scan_hung_after_s: int
+
+
+@dataclass(frozen=True)
+class Config:
+    default_model: str
+    temperature: Optional[float]   # None: never sent, the provider's default applies
+    nodes: Dict[str, ModelSpec]
+    jenkins: JenkinsConfig
+    image: ImageConfig
+    polling: PollingConfig
+
+    def model_for(self, node: str) -> ModelSpec:
+        """The model configured for a node, falling back to default_model."""
+        spec = self.nodes.get(node)
+        if spec is not None:
+            return spec
+        return ModelSpec(model=self.default_model, kwargs=_with_temperature({}, self.temperature))
+
+
+def _with_temperature(kwargs: Dict[str, Any], temperature: Optional[float]) -> Dict[str, Any]:
+    """Add the global temperature unless the node set its own; never send a None value
+    (some providers and reasoning modes reject a temperature, so `null` means "omit")."""
+    if "temperature" not in kwargs and temperature is not None:
+        kwargs["temperature"] = temperature
+    return {k: v for k, v in kwargs.items() if v is not None}
+
+
+def _parse_node(name: str, raw: Any, temperature: Optional[float]) -> ModelSpec:
+    if isinstance(raw, str):
+        return ModelSpec(model=raw, kwargs=_with_temperature({}, temperature))
+    if isinstance(raw, dict) and isinstance(raw.get("model"), str):
+        extra = {k: v for k, v in raw.items() if k not in ("model", "api_key_env")}
+        return ModelSpec(model=raw["model"], kwargs=_with_temperature(extra, temperature),
+                         api_key_env=raw.get("api_key_env"))
+    raise ValueError(f"config: node '{name}' must be a 'provider:model' string or a mapping with 'model'")
+
+
+def load_config(path: Optional[Path] = None) -> Config:
+    path = Path(path) if path else DEFAULT_CONFIG_PATH
+    with open(path, encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh) or {}
+
+    temperature = raw.get("temperature")
+    temperature = None if temperature is None else float(temperature)
+    nodes = {name: _parse_node(name, spec, temperature) for name, spec in (raw.get("nodes") or {}).items()}
+    return Config(
+        default_model=raw["default_model"],
+        temperature=temperature,
+        nodes=nodes,
+        jenkins=JenkinsConfig(**raw["jenkins"]),
+        image=ImageConfig(**raw["image"]),
+        polling=PollingConfig(**raw["polling"]),
+    )
+
+
+class MissingCredential(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Credentials:
+    """Secrets read from the environment. repr() never shows the values."""
+
+    jenkins_username: Optional[str] = field(default=None, repr=False)
+    jenkins_token: Optional[str] = field(default=None, repr=False)
+    github_token: Optional[str] = field(default=None, repr=False)
+    slack_bot_token: Optional[str] = field(default=None, repr=False)
+    slack_channel_id: Optional[str] = field(default=None, repr=False)
+
+    ENV_NAMES = {
+        "jenkins_username": "JENKINS_USERNAME",
+        "jenkins_token": "JENKINS_TOKEN",
+        "github_token": "GITHUB_TOKEN",
+        "slack_bot_token": "SLACK_BOT_TOKEN",
+        "slack_channel_id": "SLACK_SPARTA_CHANNEL_ID",
+    }
+
+    @classmethod
+    def from_env(cls, env: Optional[Dict[str, str]] = None) -> "Credentials":
+        env = os.environ if env is None else env
+        return cls(**{attr: (env.get(var) or None) for attr, var in cls.ENV_NAMES.items()})
+
+    def missing(self, *attrs: str) -> list:
+        """Env var names of the given credentials that are not set."""
+        return [self.ENV_NAMES[a] for a in attrs if not getattr(self, a)]
+
+    def require(self, *attrs: str) -> None:
+        missing = self.missing(*attrs)
+        if missing:
+            raise MissingCredential("missing environment variable(s): " + ", ".join(missing))
+
+    @property
+    def jenkins_auth(self):
+        self.require("jenkins_username", "jenkins_token")
+        return (self.jenkins_username, self.jenkins_token)
