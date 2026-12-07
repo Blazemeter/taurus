@@ -46,7 +46,13 @@ class ImageConfig:
 class PollingConfig:
     queue_interval_s: int
     scan_interval_s: int
-    scan_hung_after_s: int
+    scan_hung_after_s: int    # a scan still building this long after it started is hung
+    queue_timeout_s: int      # stop waiting for a queued build to start
+
+
+@dataclass(frozen=True)
+class BaselineConfig:
+    max_age_hours: int        # a baseline scan older than this is re-run (CVE feeds update daily)
 
 
 @dataclass(frozen=True)
@@ -57,6 +63,7 @@ class Config:
     jenkins: JenkinsConfig
     image: ImageConfig
     polling: PollingConfig
+    baseline: BaselineConfig
 
     def model_for(self, node: str) -> ModelSpec:
         """The model configured for a node, falling back to default_model."""
@@ -99,6 +106,7 @@ def load_config(path: Optional[Path] = None) -> Config:
         jenkins=JenkinsConfig(**raw["jenkins"]),
         image=ImageConfig(**raw["image"]),
         polling=PollingConfig(**raw["polling"]),
+        baseline=BaselineConfig(**raw["baseline"]),
     )
 
 

@@ -2,7 +2,8 @@
 
 Dry-run is the default. --live turns it off; --allow lets one kind of write
 through while staying in dry-run (e.g. --allow jenkins_trigger). --stop-after
-pauses the run after the named step (e.g. --stop-after fetch_scan).
+pauses the run after the named step (e.g. --stop-after fetch_scan). --scan uses a
+specific prisma-cloud-ondemand-scan build as the baseline.
 """
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import sys
 import uuid
 
 from prisma_graph.config import Credentials, load_config
-from prisma_graph.deps import Deps
+from prisma_graph.deps import Deps, build_deps
 from prisma_graph.graph import NODES, build_graph
 from prisma_graph.guard import Action, WriteGuard
 from prisma_graph.state import RunState
@@ -28,6 +29,8 @@ def main(argv=None) -> int:
     run.add_argument("--live", action="store_true", help="disable dry-run (writes allowed)")
     run.add_argument("--allow", action="append", default=[], choices=ALLOWABLE,
                      help="allow one write action while in dry-run; repeatable")
+    run.add_argument("--scan", type=int, metavar="BUILD",
+                     help="use this prisma-cloud-ondemand-scan build as the baseline (skips the age checks)")
     run.add_argument("--stop-after", choices=list(NODES), metavar="STEP",
                      help="pause the run after this step; one of: " + ", ".join(NODES))
 
@@ -41,12 +44,11 @@ def main(argv=None) -> int:
         print(build_graph(deps).get_graph().draw_mermaid())
         return 0
 
-    deps = Deps(config=config, credentials=Credentials.from_env(),
-                guard=WriteGuard(dry_run=not args.live, allow=args.allow))
+    deps = build_deps(config, Credentials.from_env(), WriteGuard(dry_run=not args.live, allow=args.allow))
     app = build_graph(deps, stop_after=args.stop_after)
     thread = {"configurable": {"thread_id": str(uuid.uuid4())}}
 
-    for update in app.stream(RunState(dry_run=deps.guard.dry_run), thread, stream_mode="updates"):
+    for update in app.stream(RunState(dry_run=deps.guard.dry_run, requested_scan=args.scan), thread, stream_mode="updates"):
         for node, changes in update.items():
             if isinstance(changes, dict):
                 for line in changes.get("log", []):

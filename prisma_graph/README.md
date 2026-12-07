@@ -17,6 +17,9 @@ production path until this graph has been verified against it.
   pre-allowed. It needs a human approval at run time.
 - **Secrets stay out of state.** Credentials come from the environment, live in `Deps`,
   and are never checkpointed or printed.
+- **No `docker` CLI needed.** Image digests come from the registry's HTTP API
+  (`registry-1.docker.io`), the same values `docker manifest inspect -v` returns, never
+  through a pull mirror.
 - **Outside the product.** It isn't part of the `bzt` wheel (`setup.py` lists packages
   explicitly), it's excluded from the Docker build context (`.dockerignore`), and it
   isn't measured by codecov (`--source=bzt`).
@@ -40,6 +43,7 @@ Testing flags for `run` (they combine):
 | `--allow <action>` | Let one kind of write through while staying in dry-run. Repeatable. Actions: `jenkins_trigger`, `git_push`, `pull_request`, `jira`, `slack` |
 | `--live` | Turn dry-run off (publishing still needs a human approval) |
 | `--stop-after <step>` | Pause after that step and print the step that would run next. If the run never reaches it, it runs to the end |
+| `--scan <build#>` | Use that `prisma-cloud-ondemand-scan` build as the baseline. Skips the 24h and push-time checks; the freshness gate still runs |
 
 `jenkins_trigger` covers every Jenkins job the run triggers: the baseline scan and
 `taurus-branch-builder`. The equivalent of telling the skill "don't push, don't create
@@ -59,13 +63,13 @@ Run commands from the repository root. Credentials: `JENKINS_USERNAME`, `JENKINS
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Scaffolding: config, model factory, write guard, state, stub graph, CLI with `--stop-after` | done |
-| 1 | Scan acquisition (skill steps 1–4), plus `--scan <build#>` | next |
-| 2 | Deterministic classification and counting (steps 5–6) | |
+| 1 | Scan acquisition (skill steps 1–4), plus `--scan <build#>` | done; the live trigger path is not yet run against real Jenkins |
+| 2 | Deterministic classification and counting (steps 5–6) | next |
 | 3 | Evidence gatherers and the rebuild-clearable gate; read-only report and shadow run | |
 | 4 | Fix authoring, unit tests and coverage gate (steps 7–11) | |
 | 5 | Review and push (steps 12–13) | |
 | 6 | Branch build, re-scan and decision gate (steps 14–15) | |
-| 7 | Delivery: notes, Jira, PR, Copilot, Slack, summary (steps 15–19) | |
+| 7 | Delivery: notes, Jira, PR, Copilot, Slack, summary (steps 15–19). Slack must fall back to `stop_reason` when a stop set no `no_pr_note`, so a scheduled run is never silent | |
 | 8 | Jenkins shadow job | |
 | 9 | Model portability evals | |
 | 10 | Cutover (retire the skill) | |

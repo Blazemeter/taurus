@@ -1,0 +1,204 @@
+"""HTTP clients for Jenkins and the Docker registry.
+
+Writes are guarded inside the client (JenkinsClient.trigger calls the WriteGuard), so a
+node cannot make an outward-facing call without passing the guard. The transport is
+anything with requests.Session's `request(method, url, **kwargs)`; tests pass a fake.
+Credentials are sent as auth and never put in URLs or error messages.
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, Optional, Tuple
+from urllib.parse import quote, urlencode
+
+from prisma_graph.guard import Action, WriteGuard
+from prisma_graph.state import ImageRef
+
+TIMEOUT_S = 60
+GET_RETRIES = 3            # attempts for an idempotent GET on a transient error
+RETRY_BACKOFF_S = 2        # 2s, then 4s
+
+
+class HttpError(RuntimeError):
+    def __init__(self, status: int, method: str, url: str):
+        self.status = status
+        super().__init__(f"HTTP {status} on {method} {url}")
+
+
+def is_transient(exc: BaseException) -> bool:
+    """A failure worth retrying: 5xx, 429, or a network error (requests' errors are OSErrors)."""
+    if isinstance(exc, HttpError):
+        return exc.status == 429 or exc.status >= 500
+    return isinstance(exc, OSError)
+
+
+class RegistryUnavailable(RuntimeError):
+    """The registry digest could not be resolved (rate limit, auth, network)."""
+
+
+def parse_time(value: str) -> datetime:
+    """ISO-8601 with Z and up to nanoseconds (Docker's `created`) -> aware datetime."""
+    value = value.strip().replace("Z", "+00:00")
+    main, sep, rest = value.partition(".")
+    if sep:  # trim fractional seconds to microseconds, keep the offset
+        fraction = re.match(r"\d*", rest).group()
+        value = f"{main}.{fraction[:6]}{rest[len(fraction):]}"
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def from_millis(ms: int) -> datetime:
+    return datetime.fromtimestamp(ms / 1000, timezone.utc)
+
+
+class _Base:
+    def __init__(self, http, sleep: Callable[[float], None] = lambda s: None):
+        self.http = http
+        self.sleep = sleep
+
+    def _request(self, method: str, url: str, ok_404: bool = False, **kwargs):
+        """One request; a GET is retried on transient errors (a POST never is: it may have landed)."""
+        kwargs.setdefault("timeout", TIMEOUT_S)
+        attempts = GET_RETRIES if method == "GET" else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                resp = self.http.request(method, url, **kwargs)
+                if ok_404 and resp.status_code == 404:
+                    return None
+                if resp.status_code >= 400:
+                    raise HttpError(resp.status_code, method, url)
+                return resp
+            except (HttpError, OSError) as exc:
+                if attempt == attempts or not is_transient(exc):
+                    raise
+                self.sleep(RETRY_BACKOFF_S * attempt)
+
+
+class JenkinsClient(_Base):
+    def __init__(self, http, base_url: str, auth: Callable[[], Tuple[str, str]], guard: WriteGuard,
+                 sleep: Callable[[float], None] = lambda s: None):
+        super().__init__(http, sleep)
+        self.base_url = base_url.rstrip("/")
+        self._auth = auth          # called per request, so missing credentials fail at use, not at startup
+        self.guard = guard
+
+    def job_url(self, job: str) -> str:
+        return f"{self.base_url}/job/{quote(job)}"
+
+    def build_url(self, job: str, number: int) -> str:
+        return f"{self.job_url(job)}/{number}/"
+
+    def console_url(self, job: str, number: int) -> str:
+        return f"{self.build_url(job, number)}console"
+
+    def _get_json(self, url: str, tree: Optional[str] = None) -> Any:
+        if tree:
+            url = f"{url}?{urlencode({'tree': tree})}"
+        return self._request("GET", url, auth=self._auth()).json()
+
+    def builds(self, job: str, fields: str, limit: int = 50) -> list:
+        """Most recent builds first, each with the requested fields."""
+        data = self._get_json(f"{self.job_url(job)}/api/json", tree=f"builds[{fields}]{{0,{limit}}}")
+        return data.get("builds", [])
+
+    def build(self, job: str, number: int, fields: str) -> dict:
+        return self._get_json(f"{self.build_url(job, number)}api/json", tree=fields)
+
+    def queue_item(self, queue_url: str) -> dict:
+        # the URL comes from a Location header: never send credentials to another host
+        if not queue_url.startswith(self.base_url + "/"):
+            raise RuntimeError(f"queue URL {queue_url} is not on {self.base_url}; refusing to send credentials")
+        return self._get_json(queue_url.rstrip("/") + "/api/json")
+
+    def artifact_text(self, job: str, number: int, name: str) -> Optional[str]:
+        """An archived artifact's text, or None if the build has no such artifact."""
+        url = f"{self.build_url(job, number)}artifact/{quote(name, safe='')}"
+        resp = self._request("GET", url, ok_404=True, auth=self._auth())
+        return None if resp is None else resp.text
+
+    def console_text(self, job: str, number: int) -> str:
+        return self._request("GET", f"{self.build_url(job, number)}consoleText", auth=self._auth()).text
+
+    def trigger(self, job: str, params: Dict[str, str]) -> str:
+        """Queue a parameterised build (guarded). Returns the queue item URL (Location header)."""
+        self.guard.require(Action.JENKINS_TRIGGER, f"{job} {urlencode(params)}")
+        url = f"{self.job_url(job)}/buildWithParameters?{urlencode(params)}"
+        resp = self._request("POST", url, auth=self._auth(), allow_redirects=False)
+        location = resp.headers.get("Location") or resp.headers.get("location")
+        if not location:
+            raise RuntimeError(f"{job}: trigger returned HTTP {resp.status_code} without a Location header")
+        return location
+
+
+MANIFEST_ACCEPT = ", ".join([
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+])
+INDEX_TYPES = ("application/vnd.oci.image.index.v1+json",
+               "application/vnd.docker.distribution.manifest.list.v2+json")
+
+
+class RegistryClient(_Base):
+    """Docker Hub: tag metadata and the registry's view of an image.
+
+    Queries go straight to registry-1.docker.io, never through a pull mirror, which is
+    what makes the digest trustworthy for the freshness gate.
+    """
+
+    HUB = "https://hub.docker.com/v2/repositories"
+    AUTH = "https://auth.docker.io/token"
+    REGISTRY = "https://registry-1.docker.io/v2"
+
+    def tag_last_updated(self, repository: str, tag: str) -> datetime:
+        data = self._request("GET", f"{self.HUB}/{repository}/tags/{tag}").json()
+        return parse_time(data["last_updated"])
+
+    def _token(self, repository: str) -> str:
+        url = f"{self.AUTH}?{urlencode({'service': 'registry.docker.io', 'scope': f'repository:{repository}:pull'})}"
+        return self._request("GET", url).json()["token"]
+
+    def image(self, repository: str, reference: str) -> ImageRef:
+        """Manifest digest (linux/amd64), config digest and `created` of repository:reference.
+
+        Raises RegistryUnavailable when the digests cannot be resolved; a missing
+        `created` is returned as None (the caller reports it as inconclusive).
+        """
+        try:
+            headers = {"Authorization": f"Bearer {self._token(repository)}"}
+            resp = self._request("GET", f"{self.REGISTRY}/{repository}/manifests/{reference}",
+                                 headers={**headers, "Accept": MANIFEST_ACCEPT})
+            body = resp.json()
+            top_digest = resp.headers.get("Docker-Content-Digest") or resp.headers.get("docker-content-digest")
+            index_digest = None
+            if body.get("mediaType") in INDEX_TYPES or "manifests" in body:
+                index_digest = top_digest
+                child = _amd64_child(body)
+                manifest_digest = child["digest"]
+                body = self._request("GET", f"{self.REGISTRY}/{repository}/manifests/{manifest_digest}",
+                                     headers={**headers, "Accept": MANIFEST_ACCEPT}).json()
+            else:
+                manifest_digest = top_digest
+            config_digest = body["config"]["digest"]
+        except (HttpError, OSError, KeyError, ValueError, StopIteration) as exc:
+            raise RegistryUnavailable(f"{repository}:{reference}: {exc}") from exc
+        if not manifest_digest:
+            raise RegistryUnavailable(f"{repository}:{reference}: no Docker-Content-Digest header")
+
+        created = None
+        try:
+            blob = self._request("GET", f"{self.REGISTRY}/{repository}/blobs/{config_digest}", headers=headers).json()
+            created = parse_time(blob["created"])
+        except (HttpError, OSError, KeyError, ValueError):
+            pass   # created stays None; identify_master_build reports it
+        return ImageRef(manifest_digest=manifest_digest, config_digest=config_digest,
+                        index_digest=index_digest, created=created)
+
+
+def _amd64_child(index: dict) -> dict:
+    """linux/amd64 entry of a multi-arch index, skipping attestation entries (unknown/unknown)."""
+    return next(m for m in index["manifests"]
+                if m.get("platform", {}).get("architecture", "amd64") == "amd64"
+                and m.get("platform", {}).get("os", "linux") == "linux")

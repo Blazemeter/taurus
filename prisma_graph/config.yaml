@@ -31,3 +31,7 @@ polling:
   queue_interval_s: 10
   scan_interval_s: 20
   scan_hung_after_s: 900
+  queue_timeout_s: 1800
+
+baseline:
+  max_age_hours: 24

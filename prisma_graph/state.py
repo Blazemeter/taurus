@@ -52,14 +52,16 @@ class ScanRef(BaseModel):
     @property
     def artifact_stem(self) -> str:
         # the job names the artifact after the image: taurus.csv, or taurus@sha256.csv for a digest scan
-        return "taurus@sha256" if "@sha256:" in self.image_url else "taurus"
+        name = self.image_url.rsplit("/", 1)[-1].split("@")[0].split(":")[0]
+        return f"{name}@sha256" if "@sha256:" in self.image_url else name
 
 
 class ImageRef(BaseModel):
     """What the registry says the image is right now."""
 
-    manifest_digest: Optional[str] = None
-    config_digest: Optional[str] = None
+    manifest_digest: Optional[str] = None   # linux/amd64 manifest: what a scan by digest pins
+    config_digest: Optional[str] = None     # compared against the scan CSV's Image ID
+    index_digest: Optional[str] = None      # multi-arch index digest, when the tag is an index
     created: Optional[datetime] = None
 
 
@@ -72,7 +74,8 @@ class MasterBuild(BaseModel):
 
 
 class Finding(BaseModel):
-    """One scan row. Fields beyond these stay in `raw` until a phase needs them."""
+    """One scan row. `package` is Prisma's Source Package (a SOURCE name for OS packages).
+    Other CSV columns stay in `raw` until a phase needs them."""
 
     cve_id: str
     severity: str
@@ -81,7 +84,6 @@ class Finding(BaseModel):
     version: str
     fix_status: str = ""
     path: str = ""
-    source_package: Optional[str] = None
     raw: dict = Field(default_factory=dict)
 
 
@@ -96,6 +98,7 @@ class Counts(BaseModel):
 
 class RunState(BaseModel):
     dry_run: bool = True
+    requested_scan: Optional[int] = None   # --scan: use this baseline scan build
 
     # acquisition (phase 1)
     unstable_pushed_at: Optional[datetime] = None
@@ -119,6 +122,9 @@ class RunState(BaseModel):
     # a run that ends early says why; no_pr_note is what Slack posts in that case
     stop_reason: Optional[str] = None
     no_pr_note: Optional[str] = None
+
+    # things the run could not establish; they qualify every result that depends on them
+    caveats: Annotated[List[str], operator.add] = Field(default_factory=list)
 
     # append-only narration, one line per node event
     log: Annotated[List[str], operator.add] = Field(default_factory=list)
