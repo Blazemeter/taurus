@@ -25,7 +25,7 @@ def test_node_overrides(tmp_path):
         "  a: openai:x\n"
         "  b: {model: 'openai:y', base_url: 'http://h/v1', api_key_env: K}\n"
         "jenkins: {url: u, scan_job: s, branch_builder_job: b, master_job: m}\n"
-        "github: {repo: o/r}\n"
+        "github: {repo: o/r, notes_prefix: n}\n"
         "image: {repository: r, tag: t}\n"
         "polling: {queue_interval_s: 1, scan_interval_s: 1, scan_hung_after_s: 1, queue_timeout_s: 1}\n"
         "baseline: {max_age_hours: 24}\n"
@@ -60,7 +60,7 @@ def _write_config(tmp_path, head):
     path.write_text(
         head +
         "jenkins: {url: u, scan_job: s, branch_builder_job: b, master_job: m}\n"
-        "github: {repo: o/r}\n"
+        "github: {repo: o/r, notes_prefix: n}\n"
         "image: {repository: r, tag: t}\n"
         "polling: {queue_interval_s: 1, scan_interval_s: 1, scan_hung_after_s: 1, queue_timeout_s: 1}\n"
         "baseline: {max_age_hours: 24}\n"

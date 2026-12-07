@@ -20,7 +20,7 @@ from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
 from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing,
-                                plan, report, review, verify)
+                                deliver, plan, report, review, verify)
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
 REPORT = "report"
@@ -91,6 +91,35 @@ def route_after_reuse_check(state: RunState) -> str:
     return "review_fix"
 
 
+DELIVERY = {"write_lesson", "decide_delivery", "prepare_delivery", "commit_delivery", "push_delivery", "create_pr"}
+
+
+def _delivery_error_on_error(name: str, fn):
+    """Delivery steps run after a stop too (the failed-fix route), so their own failures (or a
+    write dry-run blocks) go to `delivery_error`, leaving the run's stop_reason as it was."""
+    def run(state: RunState) -> dict:
+        try:
+            return fn(state)
+        except GraphBubbleUp:
+            raise
+        except DryRunBlocked as exc:
+            return {"delivery_error": str(exc), "log": [f"{name}: {exc}"]}
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc(file=sys.stderr)
+            message = f"{name} failed: {type(exc).__name__}: {exc}"
+            if name == "write_lesson":
+                # a lost lesson is a caveat: the delivery (an R-only PR, say) still goes ahead
+                return {"caveats": [message], "log": [message]}
+            return {"delivery_error": message, "log": [message]}
+    return run
+
+
+def _delivery_next(target: str):
+    def route(state: RunState) -> str:
+        return REPORT if state.delivery_error else target
+    return route
+
+
 def _next_or_recount(target: str):
     def route(state: RunState) -> str:
         return "recount" if _stopped(state) else target
@@ -134,6 +163,12 @@ NODES = {
     "branch_scan": verify.branch_scan,
     "decision_gate": verify.decision_gate,
     "recount": evidence.recount,
+    "write_lesson": deliver.write_lesson,
+    "decide_delivery": deliver.decide_delivery,
+    "prepare_delivery": deliver.prepare_delivery,
+    "commit_delivery": deliver.commit_delivery,
+    "push_delivery": deliver.push_delivery,
+    "create_pr": deliver.create_pr,
     REPORT: report.report,
 }
 
@@ -146,7 +181,8 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None):
 
     g = StateGraph(RunState)
     for name, fn in NODES.items():
-        g.add_node(name, _stop_on_error(name, partial(fn, deps=deps)))
+        boundary = _delivery_error_on_error if name in DELIVERY else _stop_on_error
+        g.add_node(name, boundary(name, partial(fn, deps=deps)))
 
     g.add_edge(START, "check_credentials")
     g.add_conditional_edges("check_credentials", _next_or_report("find_valid_scan"),
@@ -188,8 +224,16 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None):
     g.add_conditional_edges("wait_branch_build", _next_or_recount("branch_scan"), ["branch_scan", "recount"])
     g.add_conditional_edges("branch_scan", _next_or_recount("decision_gate"), ["decision_gate", "recount"])
     g.add_conditional_edges("decision_gate", _next_or_recount("recount"), ["recount"])
-    # recount always runs after the evidence steps, then the report
-    g.add_edge("recount", REPORT)
+    # delivery (phase 7): runs after recount on every path - a failed fix is delivered too
+    # (the failed-fix route); each step stops the delivery on its own error, never the report
+    g.add_edge("recount", "write_lesson")
+    g.add_edge("write_lesson", "decide_delivery")
+    g.add_conditional_edges("decide_delivery", lambda s: "prepare_delivery" if deliver.has_delivery(s) else REPORT,
+                            ["prepare_delivery", REPORT])
+    for here, nxt in (("prepare_delivery", "commit_delivery"), ("commit_delivery", "push_delivery"),
+                      ("push_delivery", "create_pr")):
+        g.add_conditional_edges(here, _delivery_next(nxt), [nxt, REPORT])
+    g.add_edge("create_pr", REPORT)
     g.add_edge(REPORT, END)
 
     return g.compile(

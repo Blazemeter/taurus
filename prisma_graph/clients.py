@@ -243,3 +243,33 @@ class WebClient(_Base):
     def query_json(self, url: str, body: dict):
         """POST to a read-only query API (OSV): safe to retry."""
         return self._request("POST", url, idempotent=True, json=body, headers=self._headers(url, None)).json()
+
+
+class GithubClient(_Base):
+    """Pull requests on the configured repository. Creating one is guarded (`pull_request`);
+    the token goes to api.github.com only and never appears in a URL or a message."""
+
+    API = "https://api.github.com"
+
+    def __init__(self, http, repo: str, token: Callable[[], Optional[str]], guard: WriteGuard,
+                 sleep: Callable[[float], None] = lambda s: None):
+        super().__init__(http, sleep)
+        self.repo, self._token, self.guard = repo, token, guard
+
+    def _headers(self) -> dict:
+        token = self._token()
+        if not token:
+            raise RuntimeError("GITHUB_TOKEN is not set")
+        return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+
+    def open_pr_for(self, branch: str) -> Optional[dict]:
+        owner = self.repo.split("/")[0]
+        url = f"{self.API}/repos/{self.repo}/pulls?{urlencode({'state': 'open', 'head': f'{owner}:{branch}'})}"
+        pulls = self._request("GET", url, headers=self._headers()).json()
+        return pulls[0] if pulls else None
+
+    def create_pr(self, head: str, base: str, title: str, body: str) -> dict:
+        self.guard.require(Action.PULL_REQUEST, f"{head} -> {base}")
+        url = f"{self.API}/repos/{self.repo}/pulls"
+        return self._request("POST", url, headers=self._headers(),
+                             json={"title": title, "head": head, "base": base, "body": body}).json()

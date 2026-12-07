@@ -27,6 +27,7 @@ jenkins:
 
 github:
   repo: Blazemeter/taurus
+  notes_prefix: CVE-notes
 
 image:
   repository: blazemeter/taurus

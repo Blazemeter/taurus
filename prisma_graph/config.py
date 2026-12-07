@@ -35,6 +35,7 @@ class JenkinsConfig:
 @dataclass(frozen=True)
 class GithubConfig:
     repo: str            # owner/name of the repository fix branches and PRs live in
+    notes_prefix: str    # branch prefix for a notes-only PR (CVE-notes -> CVE-notes_YYYY-MM-DD)
 
 
 @dataclass(frozen=True)

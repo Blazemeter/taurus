@@ -261,6 +261,17 @@ class GateResult(BaseModel):
         return [n for n in self.new_cves if n.verdict == verdict]
 
 
+class Lesson(BaseModel):
+    """A durable lesson for lessons_learned.md (fix reasoning only), or a process problem that
+    needs a code change instead (never written into the notes)."""
+    kind: Literal["lesson", "process"]
+    summary: str                     # one line: the PR title / summary uses it
+    heading: str = ""                # the lessons_learned.md section ("## ...") it belongs under
+    old_text: str = ""               # replace exactly this (must occur once); empty -> append a new entry
+    new_text: str = ""
+    applied: bool = False
+
+
 class Counts(BaseModel):
     """Distinct-CVE counts for reporting (SKILL.md step 5). A CVE with any X occurrence counts
     in X; Z holds CVEs with no X occurrence, so X and Z partition the distinct CVEs (the raw
@@ -306,6 +317,16 @@ class RunState(BaseModel):
     review: List[ReviewComment] = Field(default_factory=list)
     review_note: str = ""                     # for the PR body: which reviewer ran, or why none did
     pushed: bool = False
+
+    # delivery (phase 7)
+    lesson: Optional[Lesson] = None
+    delivery: Optional[PrKind] = None
+    delivery_reason: str = ""
+    delivery_worktree: Optional[str] = None
+    delivery_branch: Optional[str] = None
+    pr_url: Optional[str] = None
+    republish_note: str = ""
+    delivery_error: Optional[str] = None      # a delivery step failed (or was blocked by dry-run)
 
     # verification (phase 6)
     branch_build: Optional[BranchBuild] = None

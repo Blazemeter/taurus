@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from prisma_graph.classify import table_order
 from prisma_graph.deps import Deps
-from prisma_graph.state import Bucket, Label, Pending, RunState
+from prisma_graph.state import Bucket, Label, Pending, PrKind, RunState
 
 Z_TEXT = {
     "jmeter-gatling": "JMeter/Gatling bundled jars (monitor only)",
@@ -117,16 +117,134 @@ def report(state: RunState, deps: Deps) -> dict:
         if g.aggregate:
             lines.append(f"report:   (raw scan, reconciliation only: {g.aggregate})")
 
-    suppress = [f for f in state.findings if f.classification and "suppression candidate" in f.classification.note]
-    if suppress:
-        pkgs = sorted({f"{f.package} {f.version}" for f in suppress})
-        lines.append(f"report: Prisma false positives (suppression candidates): {len(suppress)} rows on "
-                     f"{', '.join(pkgs[:5])}{' ...' if len(pkgs) > 5 else ''}")
+    lines += [f"report: {x}" for x in out_of_scope(state.findings)]
+    lines += [f"report: {x}" for x in manual_items(state.findings)]
+    lines += [f"report: {x}" for x in summary(state, deps)]
 
     for caveat in state.caveats:
         lines.append(f"report: CAVEAT - {caveat}")
 
     return {"log": lines}
+
+
+SEV_ORDER = ["critical", "high", "medium", "low", "negligible"]
+LIST_CAP = 40
+
+
+def _distinct(findings, pred):
+    """One row per (CVE, package), severity then CVE order."""
+    seen, out = set(), []
+    for f in findings:
+        if f.classification and pred(f.classification) and (f.cve_id, f.package) not in seen:
+            seen.add((f.cve_id, f.package))
+            out.append(f)
+    return sorted(out, key=lambda f: (SEV_ORDER.index(f.severity) if f.severity in SEV_ORDER else 9, f.cve_id))
+
+
+def out_of_scope(findings) -> list:
+    """SKILL.md step 18, first list: JMeter/Gatling, not fixed by policy."""
+    rows = _distinct(findings, lambda c: c.label is Label.JMETER_GATLING)
+    if not rows:
+        return []
+    sev = {}
+    for f in rows:
+        sev[f.severity] = sev.get(f.severity, 0) + 1
+    out = [f"JMETER / GATLING - NOT FIXED (out of scope, awareness only): {len(rows)} findings ("
+           + ", ".join(f"{sev[s]} {s}" for s in SEV_ORDER if s in sev) + ")"]
+    out += [f"  {f.cve_id}; {f.severity}; {f.package} {f.version}; {f.path}" for f in rows[:LIST_CAP]]
+    if len(rows) > LIST_CAP:
+        out.append(f"  ... and {len(rows) - LIST_CAP} more (full list: --table)")
+    return out
+
+
+WHAT_TO_DO = {
+    "dotnet": ("bump the .NET SDK when a servicing release fixes it (re-check each run); otherwise a Prisma "
+               "suppression is preferred when the binary is not vulnerable; a sed on the version string is a "
+               "last resort only"),
+    "suppression": ("the installed binary is not vulnerable: add a Prisma Cloud suppression with the "
+                    "justification; never patch the version string"),
+}
+
+
+def manual_items(findings) -> list:
+    """SKILL.md step 18, manual section: .NET rows no servicing SDK fixes, and the scanner's false
+    positives (suppression candidates). A subset of Z (or of the suppressed rows), never extra."""
+    rows = _distinct(findings, lambda c: c.label is Label.DOTNET_NO_SERVICING or "suppression candidate" in c.note)
+    if not rows:
+        return []
+    out = ["MANUAL INTERVENTION REQUIRED (not in any PR):"]
+    for f in rows[:LIST_CAP]:
+        c = f.classification
+        kind = "dotnet" if c.label is Label.DOTNET_NO_SERVICING else "suppression"
+        why = c.label.value if c.label else "suppression candidate"
+        cvss = "" if f.cvss is None else f"; CVSS {f.cvss:g}"
+        out += [f"  {f.cve_id}; {f.severity}{cvss}; {f.package} {f.version}; {f.path}",
+                f"    why manual: {why}" + (f" - {c.note[:200]}" if c.note else ""),
+                f"    what to do: {WHAT_TO_DO[kind]}"]
+    if len(rows) > LIST_CAP:
+        out.append(f"  ... and {len(rows) - LIST_CAP} more")
+    return out
+
+
+def summary(state: RunState, deps: Deps) -> list:
+    """SKILL.md step 19. Jira and Slack are not part of the graph yet: they say so."""
+    c = state.counts
+    if c is None:
+        return []
+    out = ["SUMMARY", f"  Fixable in taurus (this run): {c.fixable} detected -> {c.fixed} fixed"]
+    if c.rebuild_clearable:
+        out.append(f"  Rebuild-clearable: {c.rebuild_clearable} (a subset of fixable-not-fixed; no code change)")
+    b = state.branch_build
+    if b and b.number:
+        out.append(f"  Branch image scan (taurus-branch-builder #{b.number}): build {b.result or '-'}")
+    elif state.delivery in (PrKind.R_ONLY, PrKind.NOTES_ONLY):
+        out.append("  Branch image scan: none - no code change to verify")
+    lesson = state.lesson
+    out.append("  Lesson recorded: " + (lesson.summary + ("" if lesson.applied else " (not committed)")
+                                        if lesson and lesson.kind == "lesson" else "none this run"))
+    if lesson and lesson.kind == "process":
+        out.append(f"  Code change needed (not a notes entry): {lesson.summary}")
+    pr = (f"PR #{state.pr_number} {state.delivery.value} {state.pr_url}" if state.pr_number
+          else f"no PR ({state.delivery_reason or state.no_pr_note or state.stop_reason or 'not reached'})")
+    if state.delivery and not state.pr_number:
+        pr = f"{state.delivery.value} PR not opened ({state.delivery_error or 'not reached'})"
+    out.append(f"  Jira: not part of the graph yet; {pr}")
+    if state.gate:
+        landed = state.gate.of("landed")
+        if landed:
+            out.append("  Fixed (old version gone in the branch scan):")
+            out += [f"    {', '.join(v.cves)}: {v.package} {v.old_version} -> {v.target_version}" for v in landed]
+    missed = _distinct(state.findings, lambda cl: cl.bucket is Bucket.FIXABLE and not cl.fixed
+                       and cl.label is not Label.REBUILD_CLEARABLE)
+    if missed:
+        out.append("  Fixable but did NOT land:")
+        out += [f"    {f.cve_id}: {f.package} - {f.classification.label.value if f.classification.label else 'unlabelled'}"
+                for f in missed[:LIST_CAP]]
+        if len(missed) > LIST_CAP:
+            out.append(f"    ... and {len(missed) - LIST_CAP} more")
+    crit = _distinct(state.findings, lambda cl: cl.bucket is Bucket.NOT_ACTIONABLE)
+    crit = [f for f in crit if f.severity == "critical"]
+    crit_labels = sorted({f.classification.label.value for f in crit if f.classification.label})
+    out.append(f"  Not actionable in this repo: {c.not_actionable} (monitor only); criticals this run: "
+               + (f"{len(crit)} ({', '.join(crit_labels)})" if crit else "none"))
+    out.append("  Slack: not part of the graph yet")
+    if state.republish_note:
+        out.append(f"  Republish: {state.republish_note}")
+    out.append("  Next steps:")
+    if state.delivery is PrKind.FIX and state.pr_number:
+        out.append(f"    1. Review and merge PR #{state.pr_number} (verified by branch build #{b.number})")
+    elif state.delivery is PrKind.R_ONLY and state.pr_number:
+        out.append(f"    1. Merge PR #{state.pr_number}: it republishes unstable, which is expected to clear "
+                   f"the {c.rebuild_clearable} rebuild-clearable findings")
+    elif state.delivery is PrKind.NOTES_ONLY and state.pr_number:
+        out.append(f"    1. Merging PR #{state.pr_number} records the lesson; it fixes nothing and clears nothing")
+    if state.gate and state.gate.outcome == "failed" and state.fix_branch:
+        out.append(f"    -  No fix PR: the fix branch {state.fix_branch} stays pushed and unmerged for a human"
+                   + (" (the PR above carries the lesson and does not supersede it)" if state.pr_number else ""))
+    out.append("    2. After a merge, re-run the scan to confirm the unstable image")
+    if missed or any(f.classification and f.classification.label is Label.DOTNET_NO_SERVICING for f in state.findings):
+        out.append("    3. Address the manual-intervention items and the fixable ones that did not land")
+    return out
 
 
 def render_table(findings) -> list:
