@@ -35,3 +35,12 @@ polling:
 
 baseline:
   max_age_hours: 24
+
+evidence:
+  # tool dir in the image -> what `bzt -install-tools` installs there (bzt/modules/javascript.py)
+  npm_tool_dirs:
+    /root/.bzt/newman: [newman]
+    /root/.bzt/selenium-taurus/mocha: [mocha@11.7.5, selenium-webdriver@4.23.0]
+  npm_simulation_timeout_s: 300
+  ubuntu_feed_workers: 4
+  ubuntu_feed_budget_s: 600

@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import yaml
 
@@ -51,6 +51,16 @@ class PollingConfig:
 
 
 @dataclass(frozen=True)
+class EvidenceConfig:
+    # tool dir in the image -> the npm packages `bzt -install-tools` installs there
+    # (bzt/modules/javascript.py; a test cross-checks these against the PACKAGE_NAME constants)
+    npm_tool_dirs: Dict[str, List[str]]
+    npm_simulation_timeout_s: int
+    ubuntu_feed_workers: int            # concurrent feed lookups (the feed rate-limits; SKILL.md says ~4)
+    ubuntu_feed_budget_s: int           # end the feed pass after this long; the rest is INCONCLUSIVE
+
+
+@dataclass(frozen=True)
 class BaselineConfig:
     max_age_hours: int        # a baseline scan older than this is re-run (CVE feeds update daily)
 
@@ -64,6 +74,7 @@ class Config:
     image: ImageConfig
     polling: PollingConfig
     baseline: BaselineConfig
+    evidence: EvidenceConfig
 
     def model_for(self, node: str) -> ModelSpec:
         """The model configured for a node, falling back to default_model."""
@@ -107,6 +118,7 @@ def load_config(path: Optional[Path] = None) -> Config:
         image=ImageConfig(**raw["image"]),
         polling=PollingConfig(**raw["polling"]),
         baseline=BaselineConfig(**raw["baseline"]),
+        evidence=EvidenceConfig(**raw["evidence"]),
     )
 
 

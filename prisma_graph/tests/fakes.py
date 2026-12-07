@@ -35,14 +35,19 @@ def sample_json(image_id: str = NEW_CONFIG) -> str:
 
 
 class FakeResponse:
-    def __init__(self, status_code=200, body=None, text=None, headers=None):
+    def __init__(self, status_code=200, body=None, text=None, headers=None, content=None):
         self.status_code = status_code
         self.headers = headers or {}
         self._body = body
         self.text = text if text is not None else (json.dumps(body) if body is not None else "")
+        self.content = content if content is not None else self.text.encode()
 
     def json(self):
         return self._body if self._body is not None else json.loads(self.text)
+
+    def iter_content(self, chunk_size=1):
+        for i in range(0, len(self.content), chunk_size):
+            yield self.content[i:i + chunk_size]
 
 
 class FakeHttp:
@@ -61,6 +66,10 @@ class FakeHttp:
     def request(self, method, url, **kwargs):
         self.calls.append((method, url))
         self.kwargs.append(kwargs)
+        if method == "POST" and url == "https://api.osv.dev/v1/query":
+            body = kwargs["json"]
+            key = (body["package"]["name"], body["version"])
+            return FakeResponse(body={"vulns": getattr(self, "osv_answers", {}).get(key, [])})
         for m, pattern, response in self.routes:
             if m == method and pattern.search(url):
                 if isinstance(response, list):
@@ -106,6 +115,10 @@ def world(http=None, scans=(), image_config=NEW_CONFIG, manifest=NEW_MANIFEST, c
             FakeResponse(body={"created": created}) if created else FakeResponse(404))
     http.on("GET", r"/job/prisma-cloud-ondemand-scan/api/json\?",
             FakeResponse(body={"builds": list(scans)}))
+    # the sample's OS row (scan #390): Ubuntu releases the fix only in an ESM pocket
+    http.on("GET", r"ubuntu\.com/security/cves/CVE-2025-3887\.json$", FakeResponse(body={"packages": [
+        {"name": "gst-plugins-bad1.0", "statuses": [{"release_codename": "noble", "status": "released",
+                                                     "description": "1.24.2-1ubuntu4+esm1", "pocket": "esm-apps"}]}]}))
     http.on("GET", r"/job/taurus-community-master/api/json\?", FakeResponse(body={"builds": [
         {"number": 14948, "timestamp": ms("2026-12-03T12:30:36.480Z"), "duration": 1691411,
          "result": "SUCCESS", "building": False},
@@ -133,4 +146,46 @@ def artifacts(http, number, csv=None, json_text=None, stem="taurus"):
             FakeResponse(text=csv) if csv is not None else FakeResponse(404))
     http.on("GET", rf"/job/prisma-cloud-ondemand-scan/{number}/artifact/{re.escape(enc)}\.json$",
             FakeResponse(text=json_text) if json_text is not None else FakeResponse(404))
+    return http
+
+
+class FakeRun:
+    """Stands in for subprocess.run. Unscripted calls fail loudly: tests never start real
+    processes. `lockfiles` maps a tuple of npm packages to the lockfile `packages` map the
+    simulated `npm install --package-lock-only` writes."""
+
+    def __init__(self, lockfiles=None, fail=None):
+        self.lockfiles = lockfiles or {}
+        self.fail = fail
+        self.calls = []
+
+    def __call__(self, cmd, cwd=None, **kwargs):
+        import subprocess
+        from pathlib import Path
+        manifest = json.loads(Path(cwd, "package.json").read_text())
+        self.calls.append((list(cmd), manifest))
+        if cmd[:5] != ["npx", "--yes", "npm@11", "install", "--package-lock-only"]:
+            raise AssertionError(f"unexpected subprocess {cmd}")
+        if self.fail:
+            return subprocess.CompletedProcess(cmd, 1, "", self.fail)
+        packages = tuple(a for a in cmd[5:] if not a.startswith("-"))
+        if packages not in self.lockfiles:
+            raise AssertionError(f"no scripted lockfile for {packages}")
+        Path(cwd, "package-lock.json").write_text(json.dumps({"packages": self.lockfiles[packages]}))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+
+def npm_registry(http, name, versions, times=None):
+    """Abbreviated + full registry documents for an npm package."""
+    from urllib.parse import quote
+    url = re.escape("https://registry.npmjs.org/" + quote(name, safe="@")) + "$"
+    def respond(u, _versions=versions, _times=times or {}):
+        return FakeResponse(body={"versions": {v: {} for v in _versions}, "time": _times})
+    http.on("GET", url, respond)
+    return http
+
+
+def osv(http, answers):
+    """answers: {(name, version): [vuln, ...]} returned by POST api.osv.dev/v1/query."""
+    http.osv_answers = answers
     return http

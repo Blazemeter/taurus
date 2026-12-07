@@ -191,8 +191,9 @@ def count(pairs: Iterable[Tuple[Finding, Classification]]) -> Counts:
             seen |= ids
     pending = Counter(p.value for _, c in pairs for p in c.pending)
     sev = Counter(f.severity for f, _ in pairs)
+    r = {f.cve_id for f, c in pairs if c.bucket is Bucket.FIXABLE and c.label is Label.REBUILD_CLEARABLE}
     return Counts(
-        fixable=len(x), not_actionable=len(seen), unclassified=len(unclassified),
+        fixable=len(x), rebuild_clearable=len(r), not_actionable=len(seen), unclassified=len(unclassified),
         z_breakdown=breakdown, pending=dict(pending), raw_total=len(pairs),
         raw_by_severity={s or "unassigned": sev[s] for s in SEVERITY_ORDER if sev.get(s)},
         provisional=bool(pending) or bool(unclassified),

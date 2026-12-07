@@ -126,6 +126,15 @@ class Pending(str, Enum):
     NODEJS_UPSTREAM = "nodejs-upstream"  # NodeSource nodejs rows: is the installed version past the Node.js fix?
 
 
+class Evidence(BaseModel):
+    """One resolved lookup: what was checked, what it showed, and where (so a reader can re-check)."""
+
+    kind: Pending
+    verdict: str          # e.g. rebuild-clearable, upstream-not-bundled, needs-fix, fix-found, no-fix, inconclusive
+    detail: str
+    sources: List[str] = Field(default_factory=list)
+
+
 class Classification(BaseModel):
     bucket: Bucket
     category: str                      # "0", "1", "2", "3", "none" (no released patch) or "?"
@@ -134,6 +143,7 @@ class Classification(BaseModel):
     fixed_versions: List[str] = Field(default_factory=list)
     pending: List[Pending] = Field(default_factory=list)
     note: str = ""
+    evidence: List[Evidence] = Field(default_factory=list)
 
 
 class Finding(BaseModel):

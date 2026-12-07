@@ -377,9 +377,10 @@ def test_full_run_classifies_every_finding_and_reports_the_step5_headline():
     http = artifacts(world(scans=[VALID_SCAN]), 391, csv=sample_csv())
     final, _ = run_graph(make_deps(http=http))
     assert all(x.classification is not None for x in final.findings)
-    assert final.counts.raw_total == 5 and final.counts.provisional
+    assert final.counts.raw_total == 5
+    assert not final.counts.provisional          # every pending item was resolved by the evidence steps
     headline = [l for l in final.log if "Fixable in taurus, this run:" in l]
-    assert headline and "(provisional - evidence pending)" in headline[0]
+    assert headline and "provisional" not in headline[0]
     report_lines = [l for l in final.log if l.startswith("report:")]
     assert report_lines.index(headline[0]) < next(i for i, l in enumerate(report_lines) if "raw scan rows" in l)
 

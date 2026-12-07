@@ -57,10 +57,11 @@ class _Base:
         self.http = http
         self.sleep = sleep
 
-    def _request(self, method: str, url: str, ok_404: bool = False, **kwargs):
-        """One request; a GET is retried on transient errors (a POST never is: it may have landed)."""
+    def _request(self, method: str, url: str, ok_404: bool = False, idempotent: bool = False, **kwargs):
+        """One request; a GET (or a POST marked idempotent, e.g. a query API) is retried on
+        transient errors. Other POSTs never are: they may have landed."""
         kwargs.setdefault("timeout", TIMEOUT_S)
-        attempts = GET_RETRIES if method == "GET" else 1
+        attempts = GET_RETRIES if method == "GET" or idempotent else 1
         for attempt in range(1, attempts + 1):
             try:
                 resp = self.http.request(method, url, **kwargs)
@@ -202,3 +203,41 @@ def _amd64_child(index: dict) -> dict:
     return next(m for m in index["manifests"]
                 if m.get("platform", {}).get("architecture", "amd64") == "amd64"
                 and m.get("platform", {}).get("os", "linux") == "linux")
+
+
+class WebClient(_Base):
+    """Read-only lookups against public services (npm registry, PyPI, OSV, GitHub).
+    The GitHub token is sent to api.github.com only, never to any other host."""
+
+    GITHUB_API = "https://api.github.com/"
+
+    def __init__(self, http, sleep: Callable[[float], None] = lambda s: None,
+                 github_token: Callable[[], Optional[str]] = lambda: None):
+        super().__init__(http, sleep)
+        self._github_token = github_token
+
+    def _headers(self, url: str, headers: Optional[dict]) -> dict:
+        out = dict(headers or {})
+        token = self._github_token() if url.startswith(self.GITHUB_API) else None
+        if token:
+            out["Authorization"] = f"Bearer {token}"
+        return out
+
+    def get_json(self, url: str, headers: Optional[dict] = None, ok_404: bool = False, timeout: int = TIMEOUT_S):
+        resp = self._request("GET", url, ok_404=ok_404, headers=self._headers(url, headers), timeout=timeout)
+        return None if resp is None else resp.json()
+
+    def get_bytes(self, url: str, ok_404: bool = False, timeout: int = TIMEOUT_S) -> Optional[bytes]:
+        resp = self._request("GET", url, ok_404=ok_404, headers=self._headers(url, None), timeout=timeout)
+        return None if resp is None else resp.content
+
+    def download(self, url: str, dest, timeout: int = 900) -> None:
+        """Stream a large file to `dest` (e.g. a 220 MB SDK tarball) without holding it in memory."""
+        resp = self._request("GET", url, headers=self._headers(url, None), timeout=timeout, stream=True)
+        with open(dest, "wb") as fh:
+            for chunk in resp.iter_content(chunk_size=1 << 20):
+                fh.write(chunk)
+
+    def query_json(self, url: str, body: dict):
+        """POST to a read-only query API (OSV): safe to retry."""
+        return self._request("POST", url, idempotent=True, json=body, headers=self._headers(url, None)).json()

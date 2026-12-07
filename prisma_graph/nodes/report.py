@@ -88,6 +88,12 @@ def report(state: RunState, deps: Deps) -> dict:
             waits = ", ".join(f"{PENDING_TEXT.get(k, k)} {v}" for k, v in c.pending.items())
             lines.append(f"report: findings waiting on evidence: {waits}")
 
+    suppress = [f for f in state.findings if f.classification and "suppression candidate" in f.classification.note]
+    if suppress:
+        pkgs = sorted({f"{f.package} {f.version}" for f in suppress})
+        lines.append(f"report: Prisma false positives (suppression candidates): {len(suppress)} rows on "
+                     f"{', '.join(pkgs[:5])}{' ...' if len(pkgs) > 5 else ''}")
+
     for caveat in state.caveats:
         lines.append(f"report: CAVEAT - {caveat}")
 

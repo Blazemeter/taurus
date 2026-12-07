@@ -19,7 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
-from prisma_graph.nodes import acquisition, classification, report
+from prisma_graph.nodes import acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, report
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
 REPORT = "report"
@@ -86,6 +86,13 @@ NODES = {
     "freshness_gate": acquisition.freshness_gate,
     "identify_master_build": acquisition.identify_master_build,
     "classify_findings": classification.classify_findings,
+    "osv_recheck": evidence.osv_recheck,
+    "ubuntu_feed_recheck": evidence_ubuntu.ubuntu_feed_recheck,
+    "nodejs_upstream": evidence_runtime.nodejs_upstream,
+    "dotnet_servicing": evidence_runtime.dotnet_servicing,
+    "npm_python_evidence": evidence.npm_python_evidence,
+    "os_r_gate": evidence_ubuntu.os_r_gate,
+    "recount": evidence.recount,
     REPORT: report.report,
 }
 
@@ -112,7 +119,14 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None):
                             ["trigger_scan", "identify_master_build", REPORT])
     g.add_conditional_edges("identify_master_build", _next_or_report("classify_findings"),
                             ["classify_findings", REPORT])
-    g.add_conditional_edges("classify_findings", _next_or_report(REPORT), [REPORT])
+    # evidence: the re-checks that can promote a row to fixable run first, the gates that
+    # judge fixable rows (rebuild-clearable or not) run after them
+    chain = ["classify_findings", "osv_recheck", "ubuntu_feed_recheck", "nodejs_upstream", "dotnet_servicing",
+             "npm_python_evidence", "os_r_gate", "recount"]
+    for here, nxt in zip(chain, chain[1:]):
+        g.add_conditional_edges(here, _next_or_report(nxt), [nxt, REPORT])
+    # recount always runs after the evidence steps, then the report
+    g.add_edge("recount", REPORT)
     g.add_edge(REPORT, END)
 
     return g.compile(

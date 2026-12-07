@@ -28,6 +28,7 @@ def test_node_overrides(tmp_path):
         "image: {repository: r, tag: t}\n"
         "polling: {queue_interval_s: 1, scan_interval_s: 1, scan_hung_after_s: 1, queue_timeout_s: 1}\n"
         "baseline: {max_age_hours: 24}\n"
+        "evidence: {npm_tool_dirs: {}, npm_simulation_timeout_s: 1, ubuntu_feed_workers: 1, ubuntu_feed_budget_s: 1}\n"
     )
     cfg = load_config(path)
     assert cfg.model_for("a").model == "openai:x"
@@ -58,6 +59,7 @@ def _write_config(tmp_path, head):
         "image: {repository: r, tag: t}\n"
         "polling: {queue_interval_s: 1, scan_interval_s: 1, scan_hung_after_s: 1, queue_timeout_s: 1}\n"
         "baseline: {max_age_hours: 24}\n"
+        "evidence: {npm_tool_dirs: {}, npm_simulation_timeout_s: 1, ubuntu_feed_workers: 1, ubuntu_feed_budget_s: 1}\n"
     )
     return load_config(path)
 

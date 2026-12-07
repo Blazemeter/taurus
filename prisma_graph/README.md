@@ -53,6 +53,18 @@ Testing flags for `run` (they combine):
 | `--scan <build#>` | Use that `prisma-cloud-ondemand-scan` build as the baseline. Skips the 24h and push-time checks; the freshness gate still runs |
 | `--table` | Print the full per-finding table in the report (severity, then CVSS order) |
 
+The evidence steps read public services (npm registry, PyPI, OSV, GitHub, the Ubuntu CVE
+feed, Launchpad, nodejs.org, NodeSource, dotnet release metadata), the master build log,
+and run read-only local commands: `npx npm@<the image's npm major> install --package-lock-only
+--ignore-scripts` in a temp dir (isolated npm cache and user config) and
+`docker run --rm --pull=always ubuntu:24.04` (dpkg-query / `apt-get install -s`). Caches and
+temp files live in `<system temp>/prisma-graph/`, never in the git tree; the Ubuntu feed cache
+is scoped to the baseline scan, so every new run re-checks every CVE.
+
+Dates follow SKILL.md category 4: a fix published after the image was pushed (the master
+build's end) is rebuild-clearable; inside the build window it is inconclusive; before the
+build it is not rebuild-clearable.
+
 `jenkins_trigger` covers every Jenkins job the run triggers: the baseline scan and
 `taurus-branch-builder`. The equivalent of telling the skill "don't push, don't create
 Jira, don't post to Slack" (it still runs scans and builds) is:
@@ -73,8 +85,10 @@ Run commands from the repository root. Credentials: `JENKINS_USERNAME`, `JENKINS
 | 0 | Scaffolding: config, model factory, write guard, state, stub graph, CLI with `--stop-after` | done |
 | 1 | Scan acquisition (skill steps 1–4), plus `--scan <build#>` | done; the live trigger path is not yet run against real Jenkins |
 | 2 | Deterministic classification and counting (steps 5–6). Counts are provisional until phase 3 resolves the pending evidence | done |
-| 3 | Evidence gatherers and the rebuild-clearable gate; read-only report and shadow run | next |
-| 4 | Fix authoring, unit tests and coverage gate (steps 7–11) | |
+| 3a | Evidence: npm-internal lockfile, `bzt -install-tools` rebuild check (npm resolution simulated with `--package-lock-only --ignore-scripts`), Python case 6, OSV re-check | done |
+| 3b | Evidence: Ubuntu feed re-check (rate-limited, cached, early abort), OS-package rebuild-clearable gate (provenance from the master build log, base image, dependency drag, Launchpad dates) | done |
+| 3c | Evidence: .NET servicing (release cve-list + the flagged file in the new SDK tarball), NodeSource Node.js (security-wg ranges); final counts; suppression candidates in the report; compared with skill run #14 | done |
+| 4 | Fix authoring, unit tests and coverage gate (steps 7–11) | next |
 | 5 | Review and push (steps 12–13) | |
 | 6 | Branch build, re-scan and decision gate (steps 14–15) | |
 | 7 | Delivery: notes, Jira, PR, Copilot, Slack, summary (steps 15–19). Slack must fall back to `stop_reason` when a stop set no `no_pr_note`, so a scheduled run is never silent | |
