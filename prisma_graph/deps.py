@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from prisma_graph.clients import GithubClient, JenkinsClient, RegistryClient, WebClient
+from prisma_graph.clients import GithubClient, SlackClient, JenkinsClient, RegistryClient, WebClient
 from prisma_graph.config import Config, Credentials
 from prisma_graph.guard import WriteGuard
 from prisma_graph.llm import get_chat_model
@@ -43,6 +43,7 @@ class Deps:
     registry: Optional[RegistryClient] = None
     web: Optional[WebClient] = None
     github: Optional[GithubClient] = None
+    slack: Optional[SlackClient] = None
     repo_root: Path = field(default_factory=_repo_root)   # the taurus checkout the run reads files from
     scratch_dir: Path = field(default_factory=lambda: _scratch())   # caches; outside the git tree
     run: Callable[..., subprocess.CompletedProcess] = field(default=subprocess.run)
@@ -86,6 +87,7 @@ def build_deps(config: Config, credentials: Credentials, guard: WriteGuard, http
         registry=RegistryClient(http, sleep),
         web=WebClient(http, sleep, lambda: credentials.github_token),
         github=GithubClient(http, config.github.repo, lambda: credentials.github_token, guard, sleep),
+        slack=SlackClient(http, lambda: credentials.slack_bot_token, lambda: credentials.slack_channel_id, guard, sleep),
         repo_root=repo_root or _repo_root(),
         scratch_dir=scratch_dir or _scratch(),
         run=run,

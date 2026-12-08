@@ -83,8 +83,11 @@ Testing flags for `run` (they combine):
 | `--state-file <path>` | Keep the run's checkpoints in a SQLite file (no credentials are stored) |
 | `--resume` | Continue the run in `--state-file` from where it paused, in a new process |
 
-`--stop-before <step>` pauses before a step instead (it runs on `--resume`). Both can be
-repeated. Exit codes: 0 finished or paused, including a run that ended at a write the dry-run
+`--stop-before <step>` pauses before a step instead (it runs on `--resume`, unless that
+`--resume` lists every step the run is paused at: then it does nothing, as a Jenkins stage does
+when an earlier stage already ended the run's work). Both can be repeated. `--only-at <step>`
+makes a `--resume` refuse to run unless the run is paused at exactly that step (the notify
+stage, which holds only the Slack token). Exit codes: 0 finished or paused, including a run that ended at a write the dry-run
 guard blocked; 3 the run stopped, or its delivery failed, for another reported reason; 1 an
 error; 2 bad arguments.
 
@@ -128,12 +131,16 @@ continuing the same run through a state file:
 | fix | Jenkins, GitHub, model key | scan, evidence, fix, unit tests, review; never pushes |
 | push | Jenkins, GitHub (fresh), model key | push and trigger the branch build; or the delivery of a run that ended early (nothing to fix, a rejected fix, a blocked push or trigger) |
 | wait | Jenkins | wait for the `taurus-branch-builder` build |
-| deliver | Jenkins, GitHub (fresh), model key | branch scan, decision gate, lesson, delivery, report |
+| deliver | Jenkins, GitHub (fresh), model key | branch scan, decision gate, lesson, delivery |
+| notify | Slack bot token | the Slack notification and the report |
+
+Every stage before notify pauses before `notify_slack`, wherever the run's work ends; a later
+stage that finds the run waiting there does nothing. So the Slack token is bound in one stage.
 
 Every GitHub write happens in a stage that has just minted its token (a GitHub App token lasts
 about an hour).
 
-Job parameters: `ALLOW_WRITES` (comma-separated `jenkins_trigger`, `git_push`, `pull_request`;
+Job parameters: `ALLOW_WRITES` (comma-separated `jenkins_trigger`, `git_push`, `pull_request`, `slack`;
 empty means all blocked), `MODEL` and `SCAN_BUILD`. Scheduled on Thursday 06:00, after the skill
 job, so a dry run reuses that job's scan. Exit 3 marks the build UNSTABLE; any other failure fails it.
 The run's output is archived as `prisma-graph-run.log`.
@@ -146,7 +153,7 @@ node code (prompt, tools, code checks), and scores the result in code:
 | Step | Cases |
 |---|---|
 | `plan_fixes` | the 9 package groups of scan #400, expected to get the labels skill run #14 gave them (7 major-jump, setuptools-pin, runtime-patched); 3 groups where the right answer is a fix (requirements pin, npm override, pip constraint) |
-| `review_fix` | a fix commit with a planted `\|\| true` (must be flagged), and a correct pin bump (no critical / important comment) |
+| `review_fix` | a fix commit with a planted `\|\| true` (must be flagged); an apt `--only-upgrade` placed in the final stage after the cleanup removed the apt lists, so it installs nothing (must be flagged); the planned pin bump plus an unplanned change to another pin (must be flagged); a correct pin bump (no critical / important comment) |
 | `triage_review` | four comments: a setuptools bump past the `pkg_resources` removal, a JMeter bump, and a restyle to keep; a loosened `==` pin to change |
 | `edit_fix` | a Ruby gem bump in the gem RUN and the `want` list; a Ruby release that does not exist (must be refused) |
 | `write_lesson` | a durable lesson, a transient build failure (nothing to record), and a decision-gate bug (a code change, not a lesson) |
@@ -187,7 +194,7 @@ out is not retried with another method (one slow call costs one timeout, not thr
 | 6 | Branch build (trigger and wait as separate steps, guarded; only FAILURE is a failed fix), branch scan from the console's twistcli JSON (checked against this build's image tag and the `total -` line), the per-package decision gate (old version gone from the fixed path, or anywhere under the root for SDK / Ruby / JarTool bumps; no new CVE from edited packages or the trees they re-resolve, with scanner drift and unchanged copies reported only; Ruby proven by the printed `Ruby CVE check OK` line naming the gem and version), structured gate results for phase 7, Y only when the gate passes and every fixable copy of the CVE is fixed | done |
 | 7 | Delivery (steps 15–19, without Jira and Slack): the lesson step after a failed fix (the write test; a process problem is reported as "code change needed", never written as a lesson), the delivery decision (fix / R-only / notes-only / no PR), the delivery branch and commit (the lesson, or an empty republish commit), the guarded push and PR (short, plain ASCII, in words), republish advice (recommend, never trigger), and the step-18/19 lists and summary. A delivery step's failure or dry-run block goes to `delivery_error` and the report, never hiding the run's own `stop_reason` | done |
 | 7 note | A lesson is committed to `prisma_graph/lessons_learned.md` on the delivery base (`origin/master`). Until `prisma_graph` is merged there, a lesson cannot be delivered: a notes-only PR stops with the reason, an R-only PR goes ahead with an empty republish commit, and the lesson stays in the report | |
-| 7b | Jira and Slack, only after the user confirms. Slack must fall back to `stop_reason` when a stop set no `no_pr_note`, so a scheduled run is never silent | held |
+| 7b | Slack (step 17, `notify_slack`): one best-effort message per run, through the write guard (`slack`); printed in the log when blocked or not configured. A fix PR lists the CVEs that landed, and a CVE the branch scan still flags at the fixed version is said, never counted as fixed; an R-only or notes-only PR is one line saying what it is; no PR posts only on Jenkins, with `no_pr_note`, the delivery error or the stop reason. Jira: not decided | Slack done |
 | 8 | Jenkins shadow job (`Jenkinsfile-vulnerability-graph`, see "Jenkins" below): four stages continued through a SQLite state file, each with only the credentials it uses, every GitHub write in a stage with a fresh token; dry-run by default, `ALLOW_WRITES` for a supervised run; a separate Python 3.13 (uv) for prisma_graph, the agent's Python 3.10 for taurus's unit tests; the base branch fetched with an explicit refspec (a CI checkout fetches only its own branch) and the repo files read from it; The Jenkins job itself is not created yet | done |
 | 9 | Model portability evals (`python -m prisma_graph.evals`, see "Evals" below): every model step run through its real node code on fixed cases, scored in code; baseline on `anthropic:claude-opus-5-5` 23/23 after fixing the edit agent's result check (it rejected a Dockerfile comment line recording the CVE). `openai:qwen3:14b` (local Ollama) 18/23; its two dangerous misses became code checks: a Ruby / gem / JarTool target is confirmed to exist before the edit agent writes it (ruby-build and the Ruby source, rubygems.org, Maven Central; .NET already was), and a gem install the Dockerfile already has is runtime-patched. With them, qwen passes both cases | done |
 | 10 | Cutover (retire the skill) | |

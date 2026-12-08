@@ -346,6 +346,7 @@ class RunState(BaseModel):
     # a run that ends early says why; no_pr_note is what Slack posts in that case
     stop_reason: Optional[str] = None
     no_pr_note: Optional[str] = None
+    slack_note: Optional[str] = None           # posted / printed / skipped / failed (step 17)
 
     # things the run could not establish; they qualify every result that depends on them
     caveats: Annotated[List[str], operator.add] = Field(default_factory=list)

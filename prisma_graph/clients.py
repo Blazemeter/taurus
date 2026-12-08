@@ -273,3 +273,27 @@ class GithubClient(_Base):
         url = f"{self.API}/repos/{self.repo}/pulls"
         return self._request("POST", url, headers=self._headers(),
                              json={"title": title, "head": head, "base": base, "body": body}).json()
+
+
+class SlackClient(_Base):
+    """Posts the run's one notification (chat.postMessage). Guarded (`slack`); the bot token goes
+    to slack.com only and never appears in a URL or a message. Never retried: a post may have landed."""
+
+    URL = "https://slack.com/api/chat.postMessage"
+
+    def __init__(self, http, token: Callable[[], Optional[str]], channel: Callable[[], Optional[str]],
+                 guard: WriteGuard, sleep: Callable[[float], None] = lambda s: None):
+        super().__init__(http, sleep)
+        self._token, self._channel, self.guard = token, channel, guard
+
+    def post(self, blocks: list, text: str) -> None:
+        self.guard.require(Action.SLACK)
+        token, channel = self._token(), self._channel()
+        if not token or not channel:
+            raise RuntimeError("SLACK_BOT_TOKEN / SLACK_SPARTA_CHANNEL_ID is not set")
+        resp = self._request("POST", self.URL, headers={"Authorization": f"Bearer {token}",
+                                                         "Content-type": "application/json; charset=utf-8"},
+                             json={"channel": channel, "unfurl_links": False, "text": text, "blocks": blocks})
+        body = resp.json()
+        if not body.get("ok"):
+            raise RuntimeError(f"Slack refused the post: {body.get('error', 'no error given')}")

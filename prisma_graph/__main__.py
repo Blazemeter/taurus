@@ -53,13 +53,16 @@ def main(argv=None, deps_factory=build_deps) -> int:
     run.add_argument("--stop-after", action="append", default=[], choices=list(NODES), metavar="STEP",
                      help="pause the run after this step; repeatable; one of: " + ", ".join(NODES))
     run.add_argument("--stop-before", action="append", default=[], choices=list(NODES), metavar="STEP",
-                     help="pause the run before this step (it runs on --resume); repeatable")
+                     help="pause the run before this step; repeatable. It runs on a --resume that does not "
+                          "list it: a --resume listing every step the run is paused at does nothing")
     run.add_argument("--model", metavar="PROVIDER:MODEL",
                      help="override default_model (nodes with their own model in the config keep it)")
     run.add_argument("--state-file", type=Path, metavar="PATH",
                      help="keep the run's checkpoints in this SQLite file (needed for --resume)")
     run.add_argument("--resume", action="store_true",
                      help="continue the run kept in --state-file from where it paused")
+    run.add_argument("--only-at", choices=list(NODES), metavar="STEP",
+                     help="with --resume: refuse to resume unless the run is paused at exactly this step")
 
     sub.add_parser("graph", help="print the graph as Mermaid")
 
@@ -73,6 +76,8 @@ def main(argv=None, deps_factory=build_deps) -> int:
 
     if args.resume and not args.state_file:
         parser.error("--resume needs --state-file")
+    if args.only_at and not args.resume:
+        parser.error("--only-at only applies to --resume")
     if args.resume and args.scan is not None:
         parser.error("--scan only applies to a new run, not to --resume")
     if args.state_file and not args.resume and args.state_file.exists():
@@ -100,6 +105,15 @@ def _run(args, deps: Deps, checkpointer) -> int:
             return 1
         if not before.next:
             print("the run in the state file already finished in an earlier stage: nothing left to run")
+            return 0
+        if args.only_at and tuple(before.next) != (args.only_at,):
+            # the stage runs with its own credentials only; another step would fail without its own
+            print(f"the run is paused at {', '.join(before.next)}, not at {args.only_at}: refusing to resume it here",
+                  file=sys.stderr)
+            return 1
+        if set(before.next) <= set(args.stop_before or []):
+            # an earlier stage ended the run's work: the step it paused at belongs to a later stage
+            print(f"paused before {', '.join(before.next)}, which this stage does not run: nothing to do")
             return 0
         print(f"resuming at: {', '.join(before.next)}", flush=True)
         start = None

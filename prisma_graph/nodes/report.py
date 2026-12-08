@@ -176,7 +176,7 @@ def manual_items(findings) -> list:
 
 
 def summary(state: RunState, deps: Deps) -> list:
-    """SKILL.md step 19. Jira and Slack are not part of the graph yet: they say so."""
+    """SKILL.md step 19. Jira is not part of the graph: it says so."""
     c = state.counts
     if c is None:
         return []
@@ -233,7 +233,7 @@ def summary(state: RunState, deps: Deps) -> list:
     crit_labels = sorted({f.classification.label.value for f in crit if f.classification.label})
     out.append(f"  Not fixable in this repo: {c.not_actionable} (monitor only); criticals this run: "
                + (f"{len(crit)} ({', '.join(crit_labels)})" if crit else "none"))
-    out.append("  Slack: not part of the graph yet")
+    out.append(f"  Slack: {state.slack_note or 'not reached'}")
     if state.republish_note:
         out.append(f"  Republish: {state.republish_note}")
     out.append("  Next steps:")

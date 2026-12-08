@@ -2,8 +2,8 @@
 
 Nodes do the work; the routing functions below are the skill's branch points
 ("is there a valid scan?", "is the image fresh?") written as code, so the run
-cannot skip or reorder them. Any node that sets `stop_reason` routes to `report`,
-which always runs last.
+cannot skip or reorder them. Any node that sets `stop_reason` routes to `notify_slack` and
+`report`, which always run last.
 """
 from __future__ import annotations
 
@@ -20,10 +20,12 @@ from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
 from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing,
-                                deliver, plan, report, review, verify)
+                                deliver, notify, plan, report, review, verify)
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
 REPORT = "report"
+# every path to the report passes the Slack step first (best-effort, never stops the run)
+NOTIFY = "notify_slack"
 
 
 def _stopped(state: RunState) -> bool:
@@ -32,7 +34,7 @@ def _stopped(state: RunState) -> bool:
 
 def route_after_find_scan(state: RunState) -> str:
     if _stopped(state):
-        return REPORT
+        return NOTIFY
     if state.scan and state.scan.status.in_progress:
         return "poll_scan"
     if state.scan_valid and state.scan and state.scan.status is ScanStatus.SUCCESS:
@@ -42,11 +44,11 @@ def route_after_find_scan(state: RunState) -> str:
 
 def route_after_freshness(state: RunState) -> str:
     if _stopped(state):
-        return REPORT
+        return NOTIFY
     if state.freshness is Freshness.STALE:
         if state.rebaselined:
             # still stale after the digest re-scan: nothing trustworthy to classify
-            return REPORT
+            return NOTIFY
         return "trigger_scan"   # re-scan by registry manifest digest (a re-baseline, not a retry)
     return "identify_master_build"
 
@@ -116,7 +118,7 @@ def _delivery_error_on_error(name: str, fn):
 
 def _delivery_next(target: str):
     def route(state: RunState) -> str:
-        return REPORT if state.delivery_error else target
+        return NOTIFY if state.delivery_error else target
     return route
 
 
@@ -128,7 +130,7 @@ def _next_or_recount(target: str):
 
 def _next_or_report(target: str):
     def route(state: RunState) -> str:
-        return REPORT if _stopped(state) else target
+        return NOTIFY if _stopped(state) else target
     return route
 
 
@@ -169,6 +171,7 @@ NODES = {
     "commit_delivery": deliver.commit_delivery,
     "push_delivery": deliver.push_delivery,
     "create_pr": deliver.create_pr,
+    NOTIFY: notify.notify_slack,
     REPORT: report.report,
 }
 
@@ -190,22 +193,22 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None, stop_before=None
 
     g.add_edge(START, "check_credentials")
     g.add_conditional_edges("check_credentials", _next_or_report("find_valid_scan"),
-                            ["find_valid_scan", REPORT])
+                            ["find_valid_scan", NOTIFY])
     g.add_conditional_edges("find_valid_scan", route_after_find_scan,
-                            ["poll_scan", "fetch_scan", "trigger_scan", REPORT])
-    g.add_conditional_edges("trigger_scan", _next_or_report("poll_scan"), ["poll_scan", REPORT])
-    g.add_conditional_edges("poll_scan", _next_or_report("fetch_scan"), ["fetch_scan", REPORT])
-    g.add_conditional_edges("fetch_scan", _next_or_report("freshness_gate"), ["freshness_gate", REPORT])
+                            ["poll_scan", "fetch_scan", "trigger_scan", NOTIFY])
+    g.add_conditional_edges("trigger_scan", _next_or_report("poll_scan"), ["poll_scan", NOTIFY])
+    g.add_conditional_edges("poll_scan", _next_or_report("fetch_scan"), ["fetch_scan", NOTIFY])
+    g.add_conditional_edges("fetch_scan", _next_or_report("freshness_gate"), ["freshness_gate", NOTIFY])
     g.add_conditional_edges("freshness_gate", route_after_freshness,
-                            ["trigger_scan", "identify_master_build", REPORT])
+                            ["trigger_scan", "identify_master_build", NOTIFY])
     g.add_conditional_edges("identify_master_build", _next_or_report("classify_findings"),
-                            ["classify_findings", REPORT])
+                            ["classify_findings", NOTIFY])
     # evidence: the re-checks that can promote a row to fixable run first, the gates that
     # judge fixable rows (rebuild-clearable or not) run after them
     chain = ["classify_findings", "osv_recheck", "ubuntu_feed_recheck", "nodejs_upstream", "dotnet_servicing",
              "npm_python_evidence", "os_r_gate", "plan_fixes"]
     for here, nxt in zip(chain, chain[1:]):
-        g.add_conditional_edges(here, _next_or_report(nxt), [nxt, REPORT])
+        g.add_conditional_edges(here, _next_or_report(nxt), [nxt, NOTIFY])
 
     # fixing (phase 4): only when the plan has something to apply; every exit goes through recount,
     # so the report's counts include what the fixing steps decided (rejected, not applied, ...)
@@ -232,12 +235,13 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None, stop_before=None
     # (the failed-fix route); each step stops the delivery on its own error, never the report
     g.add_edge("recount", "write_lesson")
     g.add_edge("write_lesson", "decide_delivery")
-    g.add_conditional_edges("decide_delivery", lambda s: "prepare_delivery" if deliver.has_delivery(s) else REPORT,
-                            ["prepare_delivery", REPORT])
+    g.add_conditional_edges("decide_delivery", lambda s: "prepare_delivery" if deliver.has_delivery(s) else NOTIFY,
+                            ["prepare_delivery", NOTIFY])
     for here, nxt in (("prepare_delivery", "commit_delivery"), ("commit_delivery", "push_delivery"),
                       ("push_delivery", "create_pr")):
-        g.add_conditional_edges(here, _delivery_next(nxt), [nxt, REPORT])
-    g.add_edge("create_pr", REPORT)
+        g.add_conditional_edges(here, _delivery_next(nxt), [nxt, NOTIFY])
+    g.add_edge("create_pr", NOTIFY)
+    g.add_edge(NOTIFY, REPORT)
     g.add_edge(REPORT, END)
 
     return g.compile(

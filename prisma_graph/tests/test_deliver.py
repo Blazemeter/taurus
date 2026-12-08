@@ -389,13 +389,14 @@ def test_report_lists_out_of_scope_manual_and_summary():
                 finding("CVE-4", label=Label.DOTNET_NO_SERVICING, bucket=Bucket.NOT_ACTIONABLE, pkg="Pkcs"),
                 finding("CVE-6", bucket=Bucket.NOT_ACTIONABLE, label=Label.NO_RELEASED_PATCH, pkg="dpkg",
                         note="suppression candidate: not vulnerable")]
-    state = fix_state(findings=findings + fix_state().findings[:2], pr_number=77, pr_url="https://pr/77")
+    state = fix_state(findings=findings + fix_state().findings[:2], pr_number=77, pr_url="https://pr/77",
+                      slack_note="posted to C1")
     lines = report.report(state, deps_for())["log"]
     text = "\n".join(lines)
     assert "JMETER / GATLING - NOT FIXED" in text and "1 critical" in text
     assert "MANUAL INTERVENTION REQUIRED" in text and "CVE-4" in text and "CVE-6" in text
     assert "PR #77 fix https://pr/77" in text and "Jira: not part of the graph yet" in text
-    assert "Slack: not part of the graph yet" in text
+    assert "Slack: posted to C1" in text
     assert "CVE-1: urllib3 2.8.0 -> 2.9.0" in text
     assert "Not fixable now - a fix exists but is blocked (1 CVEs):" in text
     assert "ruby (1 CVE, major-jump): Only a new major version has the fix" in text

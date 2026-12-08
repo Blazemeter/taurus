@@ -1,4 +1,4 @@
-"""Phase 7: delivery (SKILL.md steps 15-19, without Jira and Slack).
+"""Phase 7: delivery (SKILL.md steps 15-19, without Jira; Slack is nodes/notify.py).
 
 - write_lesson (model): only after a failed fix (the decision gate or the build rejected it,
   or the unit tests did). Applies the write test; fix reasoning goes into lessons_learned.md,

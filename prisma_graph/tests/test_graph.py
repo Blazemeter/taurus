@@ -34,7 +34,7 @@ def test_route_after_find_scan():
     assert route_after_find_scan(RunState(scan=_scan(ScanStatus.BUILDING))) == "poll_scan"
     assert route_after_find_scan(RunState(scan=_scan(ScanStatus.QUEUED, None))) == "poll_scan"
     assert route_after_find_scan(RunState()) == "trigger_scan"
-    assert route_after_find_scan(RunState(stop_reason="x")) == "report"
+    assert route_after_find_scan(RunState(stop_reason="x")) == "notify_slack"
 
 
 def test_route_after_find_scan_never_fetches_an_unfinished_or_failed_scan():
@@ -44,7 +44,7 @@ def test_route_after_find_scan_never_fetches_an_unfinished_or_failed_scan():
 
 def test_route_after_freshness_rebaselines_once():
     assert route_after_freshness(RunState(freshness=Freshness.STALE)) == "trigger_scan"
-    assert route_after_freshness(RunState(freshness=Freshness.STALE, rebaselined=True)) == "report"
+    assert route_after_freshness(RunState(freshness=Freshness.STALE, rebaselined=True)) == "notify_slack"
     assert route_after_freshness(RunState(freshness=Freshness.FRESH)) == "identify_master_build"
     assert route_after_freshness(RunState(freshness=Freshness.INCONCLUSIVE)) == "identify_master_build"
 

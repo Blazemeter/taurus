@@ -6,7 +6,11 @@
 #   run-stage.sh push     resume: push and trigger the branch build; pauses before the wait. A run
 #                         that ended early (or whose push / trigger stopped) is delivered here
 #   run-stage.sh wait     resume: wait for the branch build (no GitHub token needed)
-#   run-stage.sh deliver  resume: branch scan, decision gate, lesson, delivery, report
+#   run-stage.sh deliver  resume: branch scan, decision gate, lesson, delivery
+#   run-stage.sh notify   resume: the Slack notification and the report (Slack token only)
+#
+# Every stage but notify pauses before notify_slack, wherever the run's work ends; a resumed
+# stage already paused there does nothing, so the Slack token is bound in one stage only.
 #
 # Every write that needs GitHub happens in a stage that has just minted its token: the fix
 # stage, the longest, never pushes.
@@ -17,7 +21,7 @@
 # Inputs (environment, set by the Jenkinsfile from job parameters - never interpolated
 # into shell source):
 #   ALLOW_WRITES  comma-separated write actions let through dry-run:
-#                 jenkins_trigger, git_push, pull_request (empty: everything blocked)
+#                 jenkins_trigger, git_push, pull_request, slack (empty: everything blocked)
 #   MODEL         optional provider:model overriding the config's default_model
 #   SCAN_BUILD    optional prisma-cloud-ondemand-scan build number as the baseline (fix stage only)
 #   STATE_FILE    where the run's checkpoints live
@@ -27,7 +31,7 @@
 # anything else an error.
 set -euo pipefail
 
-stage="${1:?usage: run-stage.sh fix|push|wait|deliver}"
+stage="${1:?usage: run-stage.sh fix|push|wait|deliver|notify}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 python="$root/prisma_graph/.venv/bin/python"
 state="${STATE_FILE:?STATE_FILE is not set}"
@@ -38,8 +42,8 @@ for action in ${actions[@]+"${actions[@]}"}; do
     action="${action// /}"
     [ -n "$action" ] || continue
     case "$action" in
-        jenkins_trigger|git_push|pull_request) args+=(--allow "$action") ;;
-        *) echo "ALLOW_WRITES: '$action' is not one of jenkins_trigger, git_push, pull_request" >&2; exit 2 ;;
+        jenkins_trigger|git_push|pull_request|slack) args+=(--allow "$action") ;;
+        *) echo "ALLOW_WRITES: '$action' is not one of jenkins_trigger, git_push, pull_request, slack" >&2; exit 2 ;;
     esac
 done
 if [ -n "${MODEL:-}" ]; then
@@ -56,19 +60,22 @@ case "$stage" in
             esac
             args+=(--scan "$SCAN_BUILD")
         fi
-        args+=(--stop-before push_branch --stop-before recount)
+        args+=(--stop-before push_branch --stop-before recount --stop-before notify_slack)
         ;;
     push)
-        args+=(--resume --stop-before wait_branch_build)
+        args+=(--resume --stop-before wait_branch_build --stop-before notify_slack)
         ;;
     wait)
-        args+=(--resume --stop-after wait_branch_build)
+        args+=(--resume --stop-after wait_branch_build --stop-before notify_slack)
         ;;
     deliver)
-        args+=(--resume)
+        args+=(--resume --stop-before notify_slack)
+        ;;
+    notify)
+        args+=(--resume --only-at notify_slack)
         ;;
     *)
-        echo "unknown stage '$stage' (fix, push, wait or deliver)" >&2
+        echo "unknown stage '$stage' (fix, push, wait, deliver or notify)" >&2
         exit 2
         ;;
 esac
