@@ -274,3 +274,16 @@ def git_repo(tmp_path, files):
         subprocess.run(["git", *args], cwd=clone, check=True, capture_output=True)
     (clone / ".gitignore").write_text(".worktrees\n")
     return Path(clone)
+
+
+def ruby_world(http=None, rubies=("3.4.14", "3.4.15"), bundled_json="2.19.9", gems=("2.19.8", "2.19.9")):
+    """Fake ruby-build / ruby source / rubygems answers for the target checks (fixes/targets.py)."""
+    http = http or FakeHttp()
+    http.on("GET", r"rbenv/ruby-build/contents/share/ruby-build/",
+            lambda u: FakeResponse(body={"name": u.rsplit("/", 1)[-1]}) if u.rsplit("/", 1)[-1] in rubies
+            else FakeResponse(status_code=404))
+    http.on("GET", r"raw\.githubusercontent\.com/ruby/ruby/", FakeResponse(status_code=404))   # later routes win
+    http.on("GET", r"raw\.githubusercontent\.com/ruby/ruby/[^/]+/ext/json/lib/json/version\.rb",
+            FakeResponse(content=f"module JSON\n  VERSION = '{bundled_json}'\nend\n".encode()))
+    http.on("GET", r"rubygems\.org/api/v1/versions/json\.json", FakeResponse(body=[{"number": v} for v in gems]))
+    return http

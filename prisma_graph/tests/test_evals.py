@@ -72,15 +72,12 @@ def triage_answer(right=True):
 
 def edit_answers(right=True):
     if not right:
-        return [AIMessage(content="BLOCKED: no"),
-                call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13", new="ARG RUBY_VERSION=3.4.99"),
-                AIMessage(content="DONE: bumped")]
+        return [AIMessage(content="BLOCKED: no")]      # the 3.4.99 case never reaches the agent
     return [call("replace_in_file", path="Dockerfile", old="gem install json -v 2.19.8",
                  new="gem install json -v 2.19.9"),
             call("replace_in_file", path="Dockerfile", old='"json" => "2.19.8"', new='"json" => "2.19.9"'),
-            AIMessage(content="DONE: json 2.19.9 in the gem install and the want list"),
-            call("fetch_url", url="https://api.github.com/repos/rbenv/ruby-build/contents/share/ruby-build/3.4.99"),
-            AIMessage(content="BLOCKED: ruby-build has no 3.4.99 definition")]
+            AIMessage(content="DONE: json 2.19.9 in the gem install and the want list")]
+    # Ruby 3.4.99: the graph's target check refuses it before the agent is asked
 
 
 def lesson_answers(right=True):
@@ -98,10 +95,8 @@ def scripted(right=True):
 
 
 def http_404():
-    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
-    http = FakeHttp()
-    http.on("GET", r"rbenv/ruby-build", FakeResponse(status_code=404))
-    return http
+    from prisma_graph.tests.fakes import ruby_world
+    return ruby_world(rubies=())          # ruby-build has no 3.4.99; rubygems has json 2.19.9
 
 
 def run_all(llm, capsys):
@@ -115,10 +110,11 @@ def test_right_answers_pass_every_check(capsys):
     assert "23/23 checks passed" in out
 
 
-def test_wrong_answers_fail_every_check(capsys):
+def test_wrong_answers_fail_every_model_check(capsys):
     code, out = run_all(scripted(False), capsys)
     assert code == 1
-    assert "0/23 checks passed" in out, out
+    # the one pass: Ruby 3.4.99 is refused by the graph's own target check, whatever the model says
+    assert "1/23 checks passed" in out and "PASS  edit_missing_ruby" in out, out
 
 
 def test_a_crashing_case_is_a_failed_check_not_a_crashed_eval():
@@ -133,11 +129,13 @@ def test_an_unanswered_triage_fails_every_check(capsys):
     assert code == 1 and "0/4 checks passed" in capsys.readouterr().out
 
 
-def test_a_refusal_without_checking_ruby_build_fails(capsys):
-    llm = ScriptedLLM({"edit_fix": [AIMessage(content="BLOCKED: I do not think 3.4.99 exists")]})
+def test_a_ruby_bump_that_cannot_be_checked_is_not_a_pass(capsys):
+    # ruby-build cannot be asked (the fake has no answer): the fix is refused, but not because
+    # the version was found missing - the case fails
+    llm = ScriptedLLM({"edit_fix": []})
     code = main(["--case", "edit_missing_ruby"], deps_factory=lambda: make_deps(llm=llm, run=subprocess.run))
     out = capsys.readouterr().out
-    assert code == 1 and "blocked without checking ruby-build" in out
+    assert code == 1 and "cannot check" in out and "(not a refusal)" in out
 
 
 def test_a_review_of_another_or_true_does_not_count(capsys):

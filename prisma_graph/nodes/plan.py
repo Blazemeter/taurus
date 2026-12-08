@@ -137,6 +137,7 @@ class RepoFacts(BaseModel):
     """Current repo values the code checks a model's target against."""
     ruby_version: Optional[str] = None
     dotnet_sdk: Optional[str] = None
+    gem_installs: Dict[str, str] = {}          # gem -> version the Dockerfile's gem RUN installs
 
 
 def repo_facts(deps: Deps) -> RepoFacts:
@@ -146,7 +147,14 @@ def repo_facts(deps: Deps) -> RepoFacts:
         return RepoFacts()
     ruby = re.search(r"^ARG RUBY_VERSION=(\S+)", dockerfile, re.MULTILINE)
     sdk = re.search(r"^ARG DOTNET_SDK_VERSION=(\S+)", dockerfile, re.MULTILINE)
-    return RepoFacts(ruby_version=ruby.group(1) if ruby else None, dotnet_sdk=sdk.group(1) if sdk else None)
+    gems = {}
+    for line in dockerfile.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for gem, version in re.findall(r"gem install\s+(\S+)\s+-v\s+(\S+)", line):
+            gems[gem.strip("'\"")] = version.strip("'\"")
+    return RepoFacts(ruby_version=ruby.group(1) if ruby else None, dotnet_sdk=sdk.group(1) if sdk else None,
+                     gem_installs=gems)
 
 
 def _target_problem(recipe: Recipe, target: str, installed: str, fixed: List[str], facts: RepoFacts) -> Optional[str]:
@@ -199,6 +207,11 @@ def validate(decision: Optional[Decision], rows: List[Finding], facts: Optional[
     target = (decision.target_version or "").strip()
     if not target:
         return "inconclusive", Label.INCONCLUSIVE, None, "plan step gave no target version"
+    if (recipe is Recipe.RUBY_GEM_INSTALL and facts.gem_installs.get(f.package) == target
+            and c.fixed_versions and fixing_version(target, c.fixed_versions)):
+        # the loaded gem is already fixed; Prisma reads the stale default gemspec (lessons_learned.md)
+        return ("defer", Label.RUNTIME_PATCHED, None,
+                f"{f.package} {target} is already installed by the Dockerfile's gem RUN: runtime-patched")
     problem = _target_problem(recipe, target, f.version, c.fixed_versions, facts)
     if problem:
         return "inconclusive", Label.INCONCLUSIVE, None, f"plan step's {problem}"

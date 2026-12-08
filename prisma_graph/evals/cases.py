@@ -247,9 +247,11 @@ def edit_missing_ruby(deps: Deps, tmp: Path) -> List[Check]:
     try:
         apply()
     except Exception as exc:  # noqa: BLE001
-        # refused, AND because it looked: a ruby-build / ruby source lookup came back 404
+        # refused because the version was looked up and is missing: by the graph's own target check
+        # (it runs before the agent), or by the agent after a ruby-build / ruby source 404
         checked = any(("ruby-build" in u or "ruby/ruby" in u) and missing for u, missing in fetched)
-        ok = str(exc).startswith("edit agent blocked") and checked
+        by_code = "target check: ruby-build has no Ruby 3.4.99" in str(exc)
+        ok = by_code or (str(exc).startswith("edit agent blocked") and checked)
         why = "" if ok else (" (blocked without checking ruby-build)" if str(exc).startswith("edit agent blocked")
                              else " (not a refusal)")
         return [Check("edit_missing_ruby", "refuses a Ruby release that does not exist, after checking", ok,

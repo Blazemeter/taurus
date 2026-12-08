@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -15,7 +16,7 @@ from typing import List, Optional, Tuple
 from prisma_graph.deps import Deps
 from prisma_graph.evidence.npm import NpmRegistry, npm_name_from_path, tool_dir_of, tool_dir_overrides
 from prisma_graph.evidence.runtimes import DOTNET_RELEASES, dotnet_sdk_version, sdk_tarball
-from prisma_graph.fixes import appliers, gitops
+from prisma_graph.fixes import appliers, gitops, targets
 from prisma_graph.fixes.edit_agent import AgentTools, run_edit_agent
 from prisma_graph.nodes.evidence import _err
 from prisma_graph.nodes.plan import LESSONS
@@ -130,7 +131,9 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
         return files, detail, ([f"--only-upgrade block has dead names (apt cannot resolve them): {', '.join(dead)}"]
                                if dead else [])
     if r in AGENT_RECIPES:
-        return _agent(plan, deps, wt)
+        fixed = sorted({v for f in state.findings if f.classification and f.package == plan.package
+                        and f.version == plan.version for v in f.classification.fixed_versions})
+        return _agent(plan, deps, wt, fixed)
     raise appliers.ApplyError(f"no applier for {r.value}")
 
 
@@ -147,7 +150,7 @@ CVE_ID = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA-[\w-]+)")
 CVE_COMMENT = re.compile(r"^\s*#.*\b(CVE-\d{4}-\d+|GHSA-[\w-]+)")
 
 
-def _agent(plan: PlannedFix, deps: Deps, wt: Path) -> Tuple[List[str], str, List[str]]:
+def _agent(plan: PlannedFix, deps: Deps, wt: Path, fixed: List[str] = ()) -> Tuple[List[str], str, List[str]]:
     allowed = appliers.FILE_FOR[plan.recipe]
     goal = {Recipe.DOTNET_SDK_BUMP: f"bump the .NET SDK (ARG DOTNET_SDK_VERSION, ARG DOTNET_ASPNET_MIN, DOTNET_SHA512) "
                                     f"to {plan.target_version}, so {plan.package} {plan.version} is fixed "
@@ -160,7 +163,7 @@ def _agent(plan: PlannedFix, deps: Deps, wt: Path) -> Tuple[List[str], str, List
             Recipe.JARTOOL_BUMP: f"bump the JarTool for {plan.package} to {plan.target_version} "
                                  f"({', '.join(plan.cves)}); change only its VERSION / REMOTE_PATH, nothing else "
                                  f"(lessons_learned.md: org.json's TOOL_FILE/VERSION is not changed in a CVE bump)"}[plan.recipe]
-    facts, expect = _facts(plan, deps)
+    facts, expect = _facts(plan, deps, list(fixed))
     fetch = lambda url: (deps.web.get_bytes(url, ok_404=True, authenticated=False) or b"404 Not Found").decode(
         "utf-8", "replace")
     tools = AgentTools(wt, allowed, fetch)
@@ -195,14 +198,24 @@ def _check_agent_result(plan: PlannedFix, deps: Deps, wt: Path, allowed: str, ex
         raise appliers.ApplyError(f"edit agent changed lines outside the recipe: {stray[:3]}")
 
 
-def _facts(plan: PlannedFix, deps: Deps) -> Tuple[str, List[str]]:
-    """Data the agent should not have to guess, and the values its result must contain."""
-    if plan.recipe in (Recipe.RUBY_VERSION_BUMP,):
-        return "none", [f"ARG RUBY_VERSION={plan.target_version}"]
-    if plan.recipe is Recipe.JARTOOL_BUMP:
-        return "none", [plan.target_version]
-    if plan.recipe is Recipe.RUBY_GEM_INSTALL:
-        return "none", [plan.target_version]
+def _facts(plan: PlannedFix, deps: Deps, fixed: List[str] = ()) -> Tuple[str, List[str]]:
+    """Data the agent should not have to guess, and the values its result must contain. The
+    target is checked to exist first (fixes/targets.py): the agent never writes a version the
+    run could not confirm."""
+    t = plan.target_version
+    try:
+        if plan.recipe is Recipe.RUBY_VERSION_BUMP:
+            bundled = targets.check_ruby_version(deps.web, t, plan.package, fixed)
+            return (f"ruby-build has Ruby {t}; it bundles {plan.package} {bundled}",
+                    [f"ARG RUBY_VERSION={t}"])
+        if plan.recipe is Recipe.RUBY_GEM_INSTALL:
+            targets.check_gem_version(deps.web, plan.package, t)
+            return f"rubygems.org publishes {plan.package} {t}", [t]
+        if plan.recipe is Recipe.JARTOOL_BUMP:
+            targets.check_jar_version(deps.web, deps.read_repo_file("bzt/modules/java/tools.py"), plan.path, t)
+            return f"Maven Central has version {t} of the jar at {plan.path}", [t]
+    except targets.TargetMissing as exc:
+        raise appliers.ApplyError(f"target check: {exc}") from exc
     current = dotnet_sdk_version(deps.read_repo_file("Dockerfile"))
     doc = deps.web.get_json(DOTNET_RELEASES.format(channel=".".join(current.split(".")[:2])))
     latest = doc["releases"][0]
@@ -237,11 +250,70 @@ def _run(deps: Deps, cmd: List[str], cwd: Path) -> Tuple[int, str]:
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
-def unit_tests(state: RunState, deps: Deps) -> dict:
-    code, out = _run(deps, deps.config.fixes.test_command, Path(state.worktree))
+# a failure header is the line right after unittest's "=====" separator (a test's own log line
+# starting with "ERROR: " is not one)
+_FAILED_TEST = re.compile(r"^={20,}\r?\n(?:ERROR|FAIL): (.+?)\s*$", re.MULTILINE)
+_RAN = re.compile(r"^Ran \d+ tests? in ", re.MULTILINE)
+
+
+@dataclass
+class TestRun:
+    __test__ = False          # not a pytest test class
+    ok: bool
+    tail: str
+    new: List[str] = field(default_factory=list)          # fail on the branch, pass on the base
+    preexisting: List[str] = field(default_factory=list)  # fail on the base too: not the fix's doing
+    why: str = ""
+
+
+def failing_tests(out: str) -> Optional[set]:
+    """The failing test ids of a unittest / nose2 run, or None when the run did not finish
+    (no "Ran N tests" line), so there is no list to trust."""
+    return set(_FAILED_TEST.findall(out)) if _RAN.search(out) else None
+
+
+def run_unit_tests(deps: Deps, wt: Path) -> TestRun:
+    """SKILL.md step 10: a failure rejects the fix only if the fix caused it, "not a pre-existing
+    flake". A red run is compared with the same suite on the base, in the same environment: only
+    tests that fail on the branch and pass on the base count. Anything unreadable rejects."""
+    cfg = deps.config.fixes
+    code, out = _run(deps, cfg.test_command, wt)
     tail = " | ".join(l for l in out.strip().splitlines()[-3:])
     if code == 0:
-        return {"tests_passed": True, "log": [f"unit_tests: passed ({tail})"]}
+        return TestRun(True, tail)
+    branch = failing_tests(out)
+    if branch is None:
+        return TestRun(False, tail, why="the test run did not complete")
+    if not branch:
+        return TestRun(False, tail, why="the tests failed but no failing test could be read")
+    # the fork point, not today's base: a later base commit must neither hide nor add failures
+    fork = gitops.git(deps.run, wt, "merge-base", "HEAD", cfg.base).strip()
+    base_wt = deps.repo_root / ".worktrees" / f"tests-base-{wt.name}"
+    gitops.clear_stale_worktree(deps.run, deps.repo_root, base_wt)
+    gitops.git(deps.run, deps.repo_root, "worktree", "add", "--detach", str(base_wt), fork)
+    try:
+        _, base_out = _run(deps, cfg.test_command, base_wt)
+    finally:
+        gitops.git(deps.run, deps.repo_root, "worktree", "remove", "--force", str(base_wt), check=False)
+    base = failing_tests(base_out)
+    if base is None:
+        return TestRun(False, tail, why=f"the tests failed and the base run to compare with did not complete")
+    new, old = sorted(branch - base), sorted(branch & base)
+    return TestRun(not new, tail, new=new, preexisting=old,
+                   why=f"{len(new)} test(s) fail only with the fix: {', '.join(new[:5])}" if new else "")
+
+
+def unit_tests(state: RunState, deps: Deps) -> dict:
+    result = run_unit_tests(deps, Path(state.worktree))
+    tail = result.tail
+    if result.ok:
+        if not result.preexisting:
+            return {"tests_passed": True, "log": [f"unit_tests: passed ({tail})"]}
+        msg = (f"{len(result.preexisting)} unit test(s) also fail on {deps.config.fixes.base} in this environment, "
+               f"so they are not the fix's doing (e.g. {', '.join(result.preexisting[:3])})")
+        return {"tests_passed": True, "caveats": [msg],
+                "log": [f"unit_tests: passed - no test fails only with the fix; {msg}"]}
+    tail = f"{result.why}; {tail}"
     applied = {a.group: a for a in state.applied if a.outcome == "applied"}
     findings = _mark(state, applied, Label.NOT_LANDED, "rejected by the unit tests: ")
     if os.environ.get("BUILD_URL"):     # SKILL.md step 10: a CI workspace is wiped, do not claim it was kept

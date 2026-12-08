@@ -276,10 +276,9 @@ def apply_review(state: RunState, deps: Deps) -> dict:
         return {"review": reverted, "log": log + [f"apply_review: {reason}; reverted, the original fix commit stands"]}
 
     try:
-        proc = deps.run(deps.config.fixes.test_command, cwd=str(wt), capture_output=True, text=True,
-                        timeout=deps.config.fixes.test_timeout_s, check=False)
-        if proc.returncode != 0:
-            return revert("the unit tests failed with this change")
+        tests = fixing.run_unit_tests(deps, wt)       # only failures the change causes count (step 10)
+        if not tests.ok:
+            return revert(f"the unit tests failed with this change ({tests.why})")
         if fixing.touches_bzt_python(changed):
             results, invalid = fixing.compare_coverage(deps, wt)
             if not invalid and results["branch"] < results["base"]:

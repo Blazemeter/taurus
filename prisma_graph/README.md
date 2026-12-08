@@ -44,6 +44,12 @@ Fixing runs in a worktree under `.worktrees/` (gitignored) on a local `CVE-fixes
 branch and ends with a local commit; nothing is pushed in this phase. Notes for running it:
 - `fixes.test_command` / `coverage_command` call `python3` from PATH: it must be the Python
   that has taurus's requirements (on Jenkins, the agent's), not `prisma_graph/.venv`.
+- A red test run rejects a fix only for tests that fail with the fix and pass on the base
+  (SKILL.md step 10: "not a pre-existing flake"): the suite is run again on the base, in the same
+  environment, and failures both share are reported as a caveat. A run that does not finish
+  (no `Ran N tests` line), on either side, or a red run with no readable failing test, rejects the
+  fix. The base is the branch's fork point, not today's base. A red run costs a second suite run
+  (each up to `fixes.test_timeout_s`).
 - Like the skill, the worktree unit tests do not install the edited `requirements.txt`, the
   Dockerfile or the overrides: they prove the code still passes, not that a dependency fix
   landed. The branch build and re-scan (phase 6) prove that.
@@ -183,5 +189,5 @@ out is not retried with another method (one slow call costs one timeout, not thr
 | 7 note | A lesson is committed to `prisma_graph/lessons_learned.md` on the delivery base (`origin/master`). Until `prisma_graph` is merged there, a lesson cannot be delivered: a notes-only PR stops with the reason, an R-only PR goes ahead with an empty republish commit, and the lesson stays in the report | |
 | 7b | Jira and Slack, only after the user confirms. Slack must fall back to `stop_reason` when a stop set no `no_pr_note`, so a scheduled run is never silent | held |
 | 8 | Jenkins shadow job (`Jenkinsfile-vulnerability-graph`, see "Jenkins" below): four stages continued through a SQLite state file, each with only the credentials it uses, every GitHub write in a stage with a fresh token; dry-run by default, `ALLOW_WRITES` for a supervised run; a separate Python 3.13 (uv) for prisma_graph, the agent's Python 3.10 for taurus's unit tests; the base branch fetched with an explicit refspec (a CI checkout fetches only its own branch) and the repo files read from it; The Jenkins job itself is not created yet | done |
-| 9 | Model portability evals (`python -m prisma_graph.evals`, see "Evals" below): every model step run through its real node code on fixed cases, scored in code; baseline on `anthropic:claude-opus-5-5` 23/23 after fixing the edit agent's result check (it rejected a Dockerfile comment line recording the CVE). Other models: not run yet | in progress |
+| 9 | Model portability evals (`python -m prisma_graph.evals`, see "Evals" below): every model step run through its real node code on fixed cases, scored in code; baseline on `anthropic:claude-opus-5-5` 23/23 after fixing the edit agent's result check (it rejected a Dockerfile comment line recording the CVE). `openai:qwen3:14b` (local Ollama) 18/23; its two dangerous misses became code checks: a Ruby / gem / JarTool target is confirmed to exist before the edit agent writes it (ruby-build and the Ruby source, rubygems.org, Maven Central; .NET already was), and a gem install the Dockerfile already has is runtime-patched. With them, qwen passes both cases | done |
 | 10 | Cutover (retire the skill) | |

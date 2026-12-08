@@ -24,7 +24,8 @@ def repo(tmp_path):
 
 
 def deps_for(repo, shell=None, llm=None):
-    deps = make_deps(run=shell or Shell(), llm=llm)
+    from prisma_graph.tests.fakes import ruby_world
+    deps = make_deps(run=shell or Shell(), llm=llm, http=ruby_world())
     deps.repo_root = repo
     return deps
 
@@ -35,6 +36,13 @@ def plan(recipe, package, target, path="", fix_type=FixType.PYTHON_REQUIREMENTS,
 
 
 def prepared(repo, deps, *plans, findings=()):
+    findings = list(findings)
+    for p in plans:   # a Ruby bump is checked against the advisory's fix (fixes/targets.py)
+        if p.recipe is Recipe.RUBY_VERSION_BUMP and not any(f.package == p.package for f in findings):
+            row = Finding(cve_id=p.cves[0], severity="high", package=p.package, version=p.version,
+                          fix_status="fixed in 2.19.9", path="/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/"
+                          "specifications/default")
+            findings.append(row.model_copy(update={"classification": classify(row)}))
     out = fixing.prepare_branch(RunState(), deps)
     return RunState(fix_plan=list(plans), findings=list(findings), fix_branch=out["fix_branch"],
                     worktree=out["worktree"])
@@ -358,16 +366,17 @@ def test_fetch_url_allows_only_listed_path_prefixes():
 
 
 def test_agent_fetches_carry_no_github_token(repo):
-    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
-    http = FakeHttp()
-    http.on("GET", r"ruby-build/contents", FakeResponse(text="404"))
+    from prisma_graph.tests.fakes import FakeResponse, ruby_world
+    http = ruby_world()
+    http.on("GET", r"ruby-build/contents/x$", FakeResponse(text="404"))
     llm = FakeLLM({"edit_fix": [call("fetch_url", url="https://api.github.com/repos/rbenv/ruby-build/contents/x"),
                                 AIMessage(content="BLOCKED: no such version")]})
     deps = make_deps(http=http, run=Shell(), llm=llm)
     deps.repo_root = repo
     state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
     fixing.apply_fixes(state, deps)
-    [kwargs] = [k for (m, u), k in zip(http.calls, http.kwargs) if "ruby-build" in u]
+    # the URL the agent chose goes out without the token (the graph's own fixed-URL target check may use it)
+    [kwargs] = [k for (m, u), k in zip(http.calls, http.kwargs) if u.endswith("/contents/x")]
     assert "Authorization" not in (kwargs.get("headers") or {})
 
 
@@ -517,3 +526,82 @@ def test_repo_files_are_read_from_the_fix_base_not_the_checkout(tmp_path):
     assert deps.read_repo_file("Dockerfile") == "ARG NODE=24\n"         # what the fix will be applied to
     deps.read_from_base = False
     assert deps.read_repo_file("Dockerfile") == "ARG NODE=22\n"
+
+
+SEP = "=" * 70
+
+NOSE_OUT = SEP + """
+ERROR: test_gui (unit.modules.test_screen.TestGUIScreen.test_gui)
+----------------------------------------------------------------------
+FileNotFoundError: [Errno 2] No such file or directory: 'Xvfb'
+{extra}
+----------------------------------------------------------------------
+Ran 1395 tests in 157.472s
+
+FAILED (errors={n}, skipped=2)
+"""
+
+
+def nose(extra="", n=1):
+    return NOSE_OUT.format(extra=extra, n=n)
+
+
+def test_failing_test_ids_are_read_from_nose2_output():
+    out = nose(SEP + "\nFAIL: test_pin (unit.test_req.TestReq.test_pin)\nERROR: logged by a test, not a header", 2)
+    assert fixing.failing_tests(out) == {"test_gui (unit.modules.test_screen.TestGUIScreen.test_gui)",
+                                         "test_pin (unit.test_req.TestReq.test_pin)"}
+    assert fixing.failing_tests("Traceback ...\nKilled\n") is None          # the run never finished
+
+
+def test_failures_that_also_happen_on_the_base_do_not_reject_the_fix(repo):
+    shell = Shell({"python3 -m nose2": lambda cmd, cwd: (1, nose())})     # same failure on branch and base
+    deps = deps_for(repo, shell)
+    state = applied_state(repo, deps)
+    out = fixing.unit_tests(state, deps)
+    assert out["tests_passed"] and "unit_test_reject" not in out
+    assert "also fail on origin/master" in out["caveats"][0] and "TestGUIScreen" in out["caveats"][0]
+    assert not (repo / ".worktrees" / "tests-base").exists()
+
+
+def test_a_failure_only_the_fix_causes_rejects_it_and_is_named(repo):
+    def run(cmd, cwd):
+        base = "tests-base" in str(cwd)
+        return 1, nose("" if base else SEP + "\nFAIL: test_pin (unit.test_req.TestReq.test_pin)", 1 if base else 2)
+    deps = deps_for(repo, Shell({"python3 -m nose2": run}))
+    out = fixing.unit_tests(applied_state(repo, deps), deps)
+    assert out["unit_test_reject"] and "1 test(s) fail only with the fix: test_pin" in out["stop_reason"]
+
+
+def test_an_unreadable_base_run_rejects_the_fix(repo):
+    def run(cmd, cwd):
+        return (1, "Segmentation fault\n") if "tests-base" in str(cwd) else (1, nose())
+    deps = deps_for(repo, Shell({"python3 -m nose2": run}))
+    out = fixing.unit_tests(applied_state(repo, deps), deps)
+    assert out["unit_test_reject"] and "base run to compare with did not complete" in out["stop_reason"]
+
+
+
+def test_a_red_run_with_no_readable_failure_rejects(repo):
+    deps = deps_for(repo, Shell({"python3 -m nose2": lambda cmd, cwd: (1, "Ran 3 tests in 0.1s\n\nFAILED (unexpected successes=1)\n")}))
+    out = fixing.unit_tests(applied_state(repo, deps), deps)
+    assert out["unit_test_reject"] and "no failing test could be read" in out["stop_reason"]
+
+
+def test_the_base_run_uses_the_branch_fork_point_not_todays_master(repo):
+    seen = []
+    def run(cmd, cwd):
+        if "tests-base" in str(cwd):
+            seen.append(git(cwd, "rev-parse", "HEAD").strip())
+        return 1, nose()
+    deps = deps_for(repo, Shell({"python3 -m nose2": run}))
+    state = applied_state(repo, deps)
+    fork = git(repo, "rev-parse", "origin/master").strip()
+    other = repo.parent / "other"                    # master moves after the fix branch was cut
+    subprocess.run(["git", "clone", "-q", str(repo.parent / "origin.git"), str(other)], check=True)
+    (other / "NEW").write_text("x\n")
+    for args in (["add", "NEW"], ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "later"],
+                 ["push", "-q", "origin", "master"]):
+        subprocess.run(["git", *args], cwd=other, check=True, capture_output=True)
+    git(repo, "fetch", "-q", "origin")
+    assert fixing.unit_tests(state, deps)["tests_passed"]
+    assert seen == [fork]
