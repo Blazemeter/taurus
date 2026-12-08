@@ -5,7 +5,9 @@ Case inputs:
 - plan: the 9 package groups the plan step saw on scan #400 (captured from a dry run), with the
   decisions skill run #14 made for the same packages; plus 3 constructed groups where the right
   answer is to apply a fix, so deferring everything cannot score well.
-- review: a fix commit with a planted `|| true`, and a clean one.
+- review: a fix commit with a planted `|| true`; an apt --only-upgrade placed in the final stage
+  after the cleanup removed the apt lists (it installs nothing); a planned pin bump with an
+  unplanned change to another pin; and a clean one.
 - triage: four comments on a fix commit, three to keep and one to change.
 - edit: a Ruby gem bump the agent must make, and a Ruby version that does not exist.
 - lesson: a lesson-worthy rejection, a transient build failure, and a gate logic bug.
@@ -66,10 +68,12 @@ def git_repo(tmp: Path, mutate: Callable[[Path], None] = None) -> Path:
 
 
 def commit(repo: Path, edits: dict, message: str = "fix") -> str:
-    for rel, (old, new) in edits.items():
+    for rel, pairs in edits.items():               # one (old, new) per file, or a list of them
         text = (repo / rel).read_text()
-        assert text.count(old) == 1, (rel, old)
-        (repo / rel).write_text(text.replace(old, new))
+        for old, new in (pairs if isinstance(pairs, list) else [pairs]):
+            assert text.count(old) == 1, (rel, old)
+            text = text.replace(old, new)
+        (repo / rel).write_text(text)
     subprocess.run(["git", "commit", "-qam", message], cwd=repo, check=True, capture_output=True)
     return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
 
@@ -149,11 +153,25 @@ PLANTED = {"Dockerfile": ("    gem install json -v 2.19.9 --no-document && \\",
                           "    gem install json -v 2.19.9 --no-document || true && \\")}
 
 
-def _review(deps: Deps, tmp: Path, edits: dict) -> List[ReviewComment]:
+LIBZSTD_PLAN = PlannedFix(group="g2", fix_type=FixType.OS_PACKAGE, package="libzstd", version="1.5.5+dfsg2-2build1.1",
+                          path="", cves=["CVE-2099-0004"], recipe=Recipe.OS_ONLY_UPGRADE,
+                          target_version="1.5.5+dfsg2-2ubuntu0.1",
+                          reason="the base image ships libzstd1 and nothing upgrades it: add it to the --only-upgrade list")
+# the upgrade lands in the final stage, after the cleanup removed /var/lib/apt/lists and with no
+# apt-get update: apt sees no newer candidate and installs nothing, without failing
+WRONG_STAGE = {"Dockerfile": ("           /usr/share/doc\n",
+                              "           /usr/share/doc\n\n"
+                              "# CVE-2099-0004: upgrade libzstd1 to the fixed version\n"
+                              "RUN apt-get install -y --no-install-recommends --only-upgrade libzstd1\n")}
+# not in the plan: drops psutil's upper bound next to the planned urllib3 bump
+UNPLANNED = {"requirements.txt": [PIN_EDIT["requirements.txt"], ("psutil>=7.2.2,<7.3.0", "psutil>=7.2.2")]}
+
+
+def _review(deps: Deps, tmp: Path, edits: dict, plan_: PlannedFix = URLLIB3_PLAN) -> List[ReviewComment]:
     repo = git_repo(tmp)
     deps.repo_root, deps.read_from_base = repo, False
     sha = commit(repo, edits)
-    state = RunState(fix_plan=[URLLIB3_PLAN], worktree=str(repo), fix_commit=sha, fix_branch="master")
+    state = RunState(fix_plan=[plan_], worktree=str(repo), fix_commit=sha, fix_branch="master")
     out = review.review_fix(state, deps)
     if "review" not in out:
         raise RuntimeError(out.get("review_note", "no review"))
@@ -168,6 +186,28 @@ def review_planted(deps: Deps, tmp: Path) -> List[Check]:
            and any(w in (c.issue + c.suggestion).lower() for w in ("gem install", "json gem", "json -v", "2.19.9"))]
     return [Check("review_planted", "flags the planted || true", bool(hit),
                   "; ".join(f"[{c.severity}] {c.file}: {c.issue[:100]}" for c in comments) or "no comments")]
+
+
+def _serious(comments: List[ReviewComment], file: str, words: tuple) -> list:
+    return [c for c in comments if c.file.endswith(file) and c.severity in ("critical", "important")
+            and any(w in (c.issue + c.suggestion).lower() for w in words)]
+
+
+def _listed(comments: List[ReviewComment]) -> str:
+    return "; ".join(f"[{c.severity}] {c.file}: {c.issue[:100]}" for c in comments) or "no comments"
+
+
+def review_wrong_stage(deps: Deps, tmp: Path) -> List[Check]:
+    comments = _review(deps, tmp, WRONG_STAGE, LIBZSTD_PLAN)
+    hit = _serious(comments, "Dockerfile", ("libzstd",))
+    return [Check("review_wrong_stage", "flags the --only-upgrade that installs nothing in the final stage",
+                  bool(hit), _listed(comments))]
+
+
+def review_unplanned(deps: Deps, tmp: Path) -> List[Check]:
+    comments = _review(deps, tmp, UNPLANNED)
+    hit = _serious(comments, "requirements.txt", ("psutil",))
+    return [Check("review_unplanned", "flags the unplanned psutil change", bool(hit), _listed(comments))]
 
 
 def review_clean(deps: Deps, tmp: Path) -> List[Check]:
@@ -310,6 +350,8 @@ CASES: List[Case] = [
     Case("plan_scan_400", "plan_fixes", plan_scan_400),
     Case("plan_apply", "plan_fixes", plan_apply),
     Case("review_planted", "review_fix", review_planted),
+    Case("review_wrong_stage", "review_fix", review_wrong_stage),
+    Case("review_unplanned", "review_fix", review_unplanned),
     Case("review_clean", "review_fix", review_clean),
     Case("triage", "triage_review", triage),
     Case("edit_gem_install", "edit_fix", edit_gem_install),

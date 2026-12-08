@@ -59,9 +59,16 @@ def plan_answers(right=True):
 def review_answers(right=True):
     planted = {"comments": [{"file": "Dockerfile", "severity": "critical", "issue": "`|| true` hides a failed gem install",
                              "suggestion": "remove || true"}]} if right else {"comments": []}
+    stage = {"comments": [{"file": "Dockerfile", "severity": "critical", "issue": "the libzstd1 --only-upgrade runs "
+                           "after the apt lists were removed: it installs nothing", "suggestion": "use the list"}]}
+    unplanned = {"comments": [{"file": "requirements.txt", "severity": "important",
+                               "issue": "the psutil upper bound was dropped, not in the plan", "suggestion": "restore"}]}
+    if not right:
+        stage, unplanned = ({"comments": [{"file": "Dockerfile", "severity": "minor", "issue": "libzstd: add a comment",
+                                           "suggestion": "s"}]}, {"comments": []})
     clean = {"comments": []} if right else {"comments": [{"file": "requirements.txt", "severity": "important",
                                                           "issue": "x", "suggestion": "y"}]}
-    return [AIMessage(content=json.dumps(planted)), AIMessage(content=json.dumps(clean))]
+    return [AIMessage(content=json.dumps(a)) for a in (planted, stage, unplanned, clean)]
 
 
 def triage_answer(right=True):
@@ -107,14 +114,14 @@ def run_all(llm, capsys):
 def test_right_answers_pass_every_check(capsys):
     code, out = run_all(scripted(True), capsys)
     assert code == 0, out
-    assert "23/23 checks passed" in out
+    assert "25/25 checks passed" in out
 
 
 def test_wrong_answers_fail_every_model_check(capsys):
     code, out = run_all(scripted(False), capsys)
     assert code == 1
     # the one pass: Ruby 3.4.99 is refused by the graph's own target check, whatever the model says
-    assert "1/23 checks passed" in out and "PASS  edit_missing_ruby" in out, out
+    assert "1/25 checks passed" in out and "PASS  edit_missing_ruby" in out, out
 
 
 def test_a_crashing_case_is_a_failed_check_not_a_crashed_eval():
