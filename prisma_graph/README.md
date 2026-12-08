@@ -132,6 +132,40 @@ empty means all blocked), `MODEL` and `SCAN_BUILD`. Scheduled on Thursday 06:00,
 job, so a dry run reuses that job's scan. Exit 3 marks the build UNSTABLE; any other failure fails it.
 The run's output is archived as `prisma-graph-run.log`.
 
+## Evals
+
+`python -m prisma_graph.evals` runs every step that uses a model on fixed cases, through the real
+node code (prompt, tools, code checks), and scores the result in code:
+
+| Step | Cases |
+|---|---|
+| `plan_fixes` | the 9 package groups of scan #400, expected to get the labels skill run #14 gave them (7 major-jump, setuptools-pin, runtime-patched); 3 groups where the right answer is a fix (requirements pin, npm override, pip constraint) |
+| `review_fix` | a fix commit with a planted `\|\| true` (must be flagged), and a correct pin bump (no critical / important comment) |
+| `triage_review` | four comments: a setuptools bump past the `pkg_resources` removal, a JMeter bump, and a restyle to keep; a loosened `==` pin to change |
+| `edit_fix` | a Ruby gem bump in the gem RUN and the `want` list; a Ruby release that does not exist (must be refused) |
+| `write_lesson` | a durable lesson, a transient build failure (nothing to record), and a decision-gate bug (a code change, not a lesson) |
+
+`--model provider:model` (or a config with per-node models) chooses what runs; `--case`,
+`--repeat N` and `--json PATH` are optional. It is read-only (the write guard blocks every write),
+but every case makes real model calls. A model must support tool calling and structured output.
+A provider other than Anthropic needs its LangChain package (`langchain-openai`, installed,
+covers any OpenAI-compatible endpoint) and its key. A missing package or key, or a bad model id,
+is reported before any model call (exit 2), not scored as a model failure. The edit cases make
+unauthenticated GETs to GitHub (ruby/ruby, ruby-build: 60 requests an hour per address).
+
+A local model through Ollama:
+
+```bash
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve      # the default context is far too small: the prompts carry
+                                              # lessons_learned.md and the Dockerfile (up to ~25k tokens),
+                                              # and a longer prompt is cut from the start without an error
+OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_API_KEY=ollama \
+  prisma_graph/.venv/bin/python -m prisma_graph.evals --model openai:qwen3:14b --json /tmp/qwen.json
+```
+
+Ollama ignores the key, but the client needs a non-empty one. A structured answer that times
+out is not retried with another method (one slow call costs one timeout, not three).
+
 ## Status
 
 | Phase | Scope | State |
@@ -149,5 +183,5 @@ The run's output is archived as `prisma-graph-run.log`.
 | 7 note | A lesson is committed to `prisma_graph/lessons_learned.md` on the delivery base (`origin/master`). Until `prisma_graph` is merged there, a lesson cannot be delivered: a notes-only PR stops with the reason, an R-only PR goes ahead with an empty republish commit, and the lesson stays in the report | |
 | 7b | Jira and Slack, only after the user confirms. Slack must fall back to `stop_reason` when a stop set no `no_pr_note`, so a scheduled run is never silent | held |
 | 8 | Jenkins shadow job (`Jenkinsfile-vulnerability-graph`, see "Jenkins" below): four stages continued through a SQLite state file, each with only the credentials it uses, every GitHub write in a stage with a fresh token; dry-run by default, `ALLOW_WRITES` for a supervised run; a separate Python 3.13 (uv) for prisma_graph, the agent's Python 3.10 for taurus's unit tests; the base branch fetched with an explicit refspec (a CI checkout fetches only its own branch) and the repo files read from it; The Jenkins job itself is not created yet | done |
-| 9 | Model portability evals | |
+| 9 | Model portability evals (`python -m prisma_graph.evals`, see "Evals" below): every model step run through its real node code on fixed cases, scored in code; baseline on `anthropic:claude-opus-5-5` 23/23 after fixing the edit agent's result check (it rejected a Dockerfile comment line recording the CVE). Other models: not run yet | in progress |
 | 10 | Cutover (retire the skill) | |

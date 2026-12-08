@@ -143,6 +143,10 @@ CHANGE_PATTERNS = {
 }
 
 
+CVE_ID = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA-[\w-]+)")
+CVE_COMMENT = re.compile(r"^\s*#.*\b(CVE-\d{4}-\d+|GHSA-[\w-]+)")
+
+
 def _agent(plan: PlannedFix, deps: Deps, wt: Path) -> Tuple[List[str], str, List[str]]:
     allowed = appliers.FILE_FOR[plan.recipe]
     goal = {Recipe.DOTNET_SDK_BUMP: f"bump the .NET SDK (ARG DOTNET_SDK_VERSION, ARG DOTNET_ASPNET_MIN, DOTNET_SHA512) "
@@ -176,9 +180,17 @@ def _check_agent_result(plan: PlannedFix, deps: Deps, wt: Path, allowed: str, ex
     if missing:
         raise appliers.ApplyError(f"edit agent result check: {allowed} does not contain {missing}")
     pattern = re.compile(CHANGE_PATTERNS[plan.recipe])
-    changed = [l[1:] for l in gitops.git(deps.run, wt, "diff", "HEAD", "--", allowed).splitlines()
-               if l[:1] in "+-" and not l.startswith(("+++", "---")) and l[1:].strip()]
-    stray = [l.strip()[:80] for l in changed if not pattern.search(l)]
+    diff = [l for l in gitops.git(deps.run, wt, "diff", "HEAD", "--", allowed).splitlines()
+            if l[:1] in "+-" and not l.startswith(("+++", "---")) and l[1:].strip()]
+    # a comment line that records CVE ids is the Dockerfile's own convention (the per-gem / per-SDK
+    # CVE notes) and changes nothing that runs: it may be added or extended, but every id on a
+    # removed note must still be on an added one
+    added_ids = {i for l in diff if l[0] == "+" and CVE_COMMENT.match(l[1:]) for i in CVE_ID.findall(l)}
+    def note_ok(l: str) -> bool:
+        if not CVE_COMMENT.match(l[1:]):
+            return False
+        return l[0] == "+" or set(CVE_ID.findall(l)) <= added_ids
+    stray = [l[1:].strip()[:80] for l in diff if not pattern.search(l[1:]) and not note_ok(l)]
     if stray:
         raise appliers.ApplyError(f"edit agent changed lines outside the recipe: {stray[:3]}")
 

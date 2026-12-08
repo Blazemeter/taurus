@@ -55,3 +55,34 @@ def test_get_chat_model_builds_the_configured_model_offline(monkeypatch):
     model = get_chat_model(config, "reviewer")
     assert type(model).__name__ == "ChatAnthropic"
     assert model.model == "claude-test-model"
+
+
+def test_structured_stops_at_a_timeout_instead_of_trying_every_method():
+    import pytest
+    from pydantic import BaseModel
+    from prisma_graph.llm import structured
+
+    class Answer(BaseModel):
+        x: int
+
+    class APITimeoutError(Exception):
+        pass
+
+    calls = []
+
+    class Slow:
+        def with_structured_output(self, schema, **kwargs):
+            outer = self
+            class R:
+                def invoke(self, messages):
+                    calls.append(kwargs)
+                    raise APITimeoutError("Request timed out.")
+            return R()
+
+        def invoke(self, messages):
+            calls.append("text")
+            raise AssertionError("not reached")
+
+    with pytest.raises(APITimeoutError):
+        structured(Slow(), Answer, [("human", "q")])
+    assert calls == [{"method": "json_schema"}]

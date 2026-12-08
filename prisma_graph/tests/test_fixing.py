@@ -317,6 +317,25 @@ def test_edit_agent_changes_outside_the_recipe_are_rejected(repo):
     assert a.outcome == "failed" and "outside the recipe" in a.detail and "NODE_VERSION" in a.detail
 
 
+def test_the_agent_may_record_the_cve_in_a_dockerfile_comment_but_not_change_other_comments(repo):
+    line = "#   json   2.9.1 -> 2.19.9: CVE-2026-54696"
+    def run(extra_new):
+        llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13",
+                                         new="ARG RUBY_VERSION=3.4.14"),
+                                    call("replace_in_file", path="Dockerfile", old=line, new=extra_new),
+                                    AIMessage(content="DONE: bumped")]})
+        deps = deps_for(repo, llm=llm)
+        state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+        return fixing.apply_fixes(state, deps)["applied"][0]
+    assert run(line + ", CVE-2026-99999").outcome == "applied"
+    subprocess.run(["git", "worktree", "remove", "--force", ".worktrees/CVE-fixes_2026-12-04"], cwd=repo)
+    subprocess.run(["git", "branch", "-D", "CVE-fixes_2026-12-04"], cwd=repo, capture_output=True)
+    for bad in ("#   json   (removed)", "#   json   2.9.1 -> 3.4.14: the bundled version"):   # drops the CVE id
+        subprocess.run(["git", "worktree", "prune"], cwd=repo)
+        failed = run(bad)
+        assert failed.outcome == "failed" and "outside the recipe" in failed.detail
+
+
 def test_a_tool_argument_error_goes_back_to_the_model(tmp_path):
     (tmp_path / "Dockerfile").write_text("ARG X=1\n")
     llm = FakeLLM({"edit_fix": [AIMessage(content="", tool_calls=[{"name": "replace_in_file", "args": {"path": "Dockerfile"},

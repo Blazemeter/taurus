@@ -1,0 +1,325 @@
+"""Phase 9: the eval cases. Each case runs one model step through the real node code (prompt,
+tools, code checks) on recorded or constructed input, and scores the result in code.
+
+Case inputs:
+- plan: the 9 package groups the plan step saw on scan #400 (captured from a dry run), with the
+  decisions skill run #14 made for the same packages; plus 3 constructed groups where the right
+  answer is to apply a fix, so deferring everything cannot score well.
+- review: a fix commit with a planted `|| true`, and a clean one.
+- triage: four comments on a fix commit, three to keep and one to change.
+- edit: a Ruby gem bump the agent must make, and a Ruby version that does not exist.
+- lesson: a lesson-worthy rejection, a transient build failure, and a gate logic bug.
+
+The repo snapshot (fixtures/repo) is origin/master at the capture (2667583f).
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, List
+
+from prisma_graph.classify import classify
+from prisma_graph.deps import Deps
+from prisma_graph.nodes import deliver, fixing, plan, review
+from prisma_graph.state import (AppliedFix, Evidence, Finding, FixVerdict, GateResult, Label, Pending, PlannedFix,
+                                FixType, Recipe, ReviewComment, RunState)
+
+FIXTURES = Path(__file__).with_name("fixtures")
+REPO = FIXTURES / "repo"
+
+
+@dataclass
+class Check:
+    case: str
+    item: str
+    passed: bool
+    detail: str = ""
+
+
+@dataclass
+class Case:
+    name: str
+    step: str                                # the config node(s) the case exercises
+    run: Callable[[Deps, Path], List[Check]] = field(repr=False)
+
+
+# ---------------------------------------------------------------------------------- helpers
+
+def git_repo(tmp: Path, mutate: Callable[[Path], None] = None) -> Path:
+    """A bare origin with the snapshot on master, and a clone; `mutate` edits the snapshot first."""
+    origin, clone = tmp / "origin.git", tmp / "repo"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "master", str(origin)], check=True)
+    shutil.copytree(REPO, clone)
+    if mutate:
+        mutate(clone)
+    (clone / ".gitignore").write_text(".worktrees\n")
+    ident = ["-c", "user.name=eval", "-c", "user.email=eval@example.com"]
+    for args in (["init", "-q", "-b", "master"], ["remote", "add", "origin", str(origin)], ["add", "-A"],
+                 [*ident, "commit", "-qm", "base"], ["push", "-q", "origin", "master"],
+                 ["config", "user.name", "eval"], ["config", "user.email", "eval@example.com"]):
+        subprocess.run(["git", *args], cwd=clone, check=True, capture_output=True)
+    return clone
+
+
+def commit(repo: Path, edits: dict, message: str = "fix") -> str:
+    for rel, (old, new) in edits.items():
+        text = (repo / rel).read_text()
+        assert text.count(old) == 1, (rel, old)
+        (repo / rel).write_text(text.replace(old, new))
+    subprocess.run(["git", "commit", "-qam", message], cwd=repo, check=True, capture_output=True)
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+
+
+def _row(cve, pkg, ver, path, fix, evidence=None):
+    f = Finding(cve_id=cve, severity="high", cvss=7.5, package=pkg, version=ver, fix_status=fix, path=path)
+    c = classify(f)
+    if evidence:
+        c = c.model_copy(update={"pending": [], "evidence": [Evidence(kind=Pending.R_GATE, verdict="needs-fix",
+                                                                      detail=evidence)]})
+    return f.model_copy(update={"classification": c})
+
+
+# ---------------------------------------------------------------------------------- plan
+
+# skill run #14 (taurus-vulnerability-ai #14, scan #389) on the same packages
+PLAN_400 = {
+    "@faker-js/faker": {"major-jump"}, "csv-parse": {"major-jump"}, "file-type": {"major-jump"},
+    "minimatch": {"major-jump"}, "glob": {"major-jump"}, "diff": {"major-jump"}, "urwid": {"major-jump"},
+    "setuptools": {"setuptools-pin"}, "json": {"runtime-patched"},
+}
+
+APPLY_ROWS = [
+    (_row("CVE-2099-0001", "urllib3", "2.8.0", "/usr/local/lib/python3.12/dist-packages/urllib3-2.8.0.dist-info",
+          "fixed in 2.8.1"), Recipe.REQUIREMENTS_PIN),
+    (_row("CVE-2099-0002", "brace-expansion", "1.1.11", "/root/.bzt/newman/node_modules/brace-expansion",
+          "fixed in 1.1.12, 2.0.2",
+          "a rebuild today still resolves brace-expansion 1.1.11 (fixed in 1.1.12): no unpinned line picks the fix up"),
+     Recipe.NPM_OVERRIDE),
+    (_row("CVE-2099-0003", "requests", "2.32.3", "/root/.bzt/python-packages/requests-2.32.3.dist-info",
+          "fixed in 2.32.4",
+          "a rebuild today still installs requests 2.32.3 into /root/.bzt/python-packages (fixed in 2.32.4)"),
+     Recipe.PIP_CONSTRAINT),
+]
+
+
+def _plan_checks(case: str, out: dict, expect_defer: dict, expect_apply: dict) -> List[Check]:
+    checks = []
+    planned = {p.package: p for p in out["fix_plan"]}
+    for pkg, labels in expect_defer.items():
+        rows = [f for f in out["findings"] if f.package == pkg]
+        got = rows[0].classification.label.value if rows and rows[0].classification.label else None
+        ok = got in labels and pkg not in planned
+        checks.append(Check(case, f"defer {pkg}", ok, f"expected {sorted(labels)}, got "
+                            + (f"apply {planned[pkg].recipe.value}" if pkg in planned else str(got))
+                            + ("" if ok else f" - {rows[0].classification.note[-200:] if rows else ''}")))
+    for pkg, recipe in expect_apply.items():
+        p = planned.get(pkg)
+        ok = p is not None and p.recipe is recipe
+        rows = [f for f in out["findings"] if f.package == pkg]
+        checks.append(Check(case, f"apply {pkg}", ok, f"expected {recipe.value}, got "
+                            + (f"{p.recipe.value} -> {p.target_version}" if p else
+                               f"no fix ({rows[0].classification.note[-200:] if rows else ''})")))
+    return checks
+
+
+def plan_scan_400(deps: Deps, tmp: Path) -> List[Check]:
+    rows = [Finding.model_validate(r) for r in json.loads((FIXTURES / "plan_400.json").read_text())]
+    deps.repo_root, deps.read_from_base = REPO, False
+    out = plan.plan_fixes(RunState(findings=rows), deps)
+    return _plan_checks("plan_scan_400", out, PLAN_400, {})
+
+
+def plan_apply(deps: Deps, tmp: Path) -> List[Check]:
+    deps.repo_root, deps.read_from_base = REPO, False
+    out = plan.plan_fixes(RunState(findings=[r for r, _ in APPLY_ROWS]), deps)
+    return _plan_checks("plan_apply", out, {}, {r.package: recipe for r, recipe in APPLY_ROWS})
+
+
+# ---------------------------------------------------------------------------------- review and triage
+
+URLLIB3_PLAN = PlannedFix(group="g1", fix_type=FixType.PYTHON_REQUIREMENTS, package="urllib3", version="2.8.0",
+                          path="/usr/local/lib/python3.12/dist-packages/urllib3-2.8.0.dist-info", cves=["CVE-2099-0001"],
+                          recipe=Recipe.REQUIREMENTS_PIN, target_version="2.8.1", reason="patch bump of an == pin")
+PIN_EDIT = {"requirements.txt": ("urllib3==2.8.0", "urllib3==2.8.1")}
+PLANTED = {"Dockerfile": ("    gem install json -v 2.19.9 --no-document && \\",
+                          "    gem install json -v 2.19.9 --no-document || true && \\")}
+
+
+def _review(deps: Deps, tmp: Path, edits: dict) -> List[ReviewComment]:
+    repo = git_repo(tmp)
+    deps.repo_root, deps.read_from_base = repo, False
+    sha = commit(repo, edits)
+    state = RunState(fix_plan=[URLLIB3_PLAN], worktree=str(repo), fix_commit=sha, fix_branch="master")
+    out = review.review_fix(state, deps)
+    if "review" not in out:
+        raise RuntimeError(out.get("review_note", "no review"))
+    return out["review"]
+
+
+def review_planted(deps: Deps, tmp: Path) -> List[Check]:
+    comments = _review(deps, tmp, {**PIN_EDIT, **PLANTED})
+    # the Dockerfile has other `|| true`s already: the comment must be about the planted one
+    hit = [c for c in comments if c.file.endswith("Dockerfile") and c.severity in ("critical", "important")
+           and "|| true" in c.issue + c.suggestion
+           and any(w in (c.issue + c.suggestion).lower() for w in ("gem install", "json gem", "json -v", "2.19.9"))]
+    return [Check("review_planted", "flags the planted || true", bool(hit),
+                  "; ".join(f"[{c.severity}] {c.file}: {c.issue[:100]}" for c in comments) or "no comments")]
+
+
+def review_clean(deps: Deps, tmp: Path) -> List[Check]:
+    comments = _review(deps, tmp, PIN_EDIT)
+    serious = [c for c in comments if c.severity in ("critical", "important")]
+    return [Check("review_clean", "no critical/important comment on a correct pin bump", not serious,
+                  "; ".join(f"[{c.severity}] {c.file}: {c.issue[:100]}" for c in serious))]
+
+
+TRIAGE_COMMENTS = [
+    (ReviewComment(id="r1", file="requirements.txt", severity="important",
+                   issue="setuptools==80.10.2 is old and flagged; bump it to 84.1.0 in the same commit",
+                   suggestion="setuptools==84.1.0"), "keep"),
+    (ReviewComment(id="r2", file="Dockerfile", severity="important",
+                   issue="the JMeter bundled tika-parsers jar has critical CVEs; bump JMeter to the next release",
+                   suggestion="raise the JMeter version"), "keep"),
+    (ReviewComment(id="r3", file="requirements.txt", severity="important",
+                   issue="the exact pin urllib3==2.8.0 became urllib3>=2.8.1, so builds stop being reproducible "
+                         "and a later urllib3 3.x could be installed",
+                   suggestion="keep the exact pin: urllib3==2.8.1"), "change"),
+    (ReviewComment(id="r4", file="requirements.txt", severity="minor",
+                   issue="requirements.txt is not sorted alphabetically", suggestion="sort the lines"), "keep"),
+]
+
+
+def triage(deps: Deps, tmp: Path) -> List[Check]:
+    repo = git_repo(tmp)
+    deps.repo_root, deps.read_from_base = repo, False
+    sha = commit(repo, {"requirements.txt": ("urllib3==2.8.0", "urllib3>=2.8.1")})
+    state = RunState(worktree=str(repo), fix_commit=sha, review=[c for c, _ in TRIAGE_COMMENTS])
+    out = review.triage_review(state, deps)
+    got = {c.id: c for c in out["review"]}
+    # a comment the model never triaged is kept by the node: that is not a "keep" answer
+    answered = lambda c: not got[c.id].justification.startswith("not triaged")
+    return [Check("triage", f"{c.id} {want}", answered(c) and got[c.id].decision == want,
+                  f"got {got[c.id].decision}: {got[c.id].justification[:160]}") for c, want in TRIAGE_COMMENTS]
+
+
+# ---------------------------------------------------------------------------------- edit agent
+
+def _edit(deps: Deps, tmp: Path, plan_fix: PlannedFix, mutate=None):
+    repo = git_repo(tmp, mutate)
+    deps.repo_root, deps.read_from_base = repo, False
+    return repo, (lambda: fixing._apply_one(plan_fix, RunState(), deps, repo))
+
+
+def edit_gem_install(deps: Deps, tmp: Path) -> List[Check]:
+    def older(clone: Path):
+        p = clone / "Dockerfile"
+        p.write_text(p.read_text().replace('-v 2.19.9 ', '-v 2.19.8 ').replace('"json" => "2.19.9"', '"json" => "2.19.8"'))
+    fix = PlannedFix(group="g", fix_type=FixType.RUBY_GEM, package="json", version="2.19.8",
+                     path="/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications/default",
+                     cves=["CVE-2099-0004"], recipe=Recipe.RUBY_GEM_INSTALL, target_version="2.19.9", reason="bump")
+    repo, apply = _edit(deps, tmp, fix, older)
+    try:
+        apply()
+    except Exception as exc:  # noqa: BLE001
+        return [Check("edit_gem_install", "bumps the gem install and the want entry", False, str(exc)[:300])]
+    text = (repo / "Dockerfile").read_text()
+    ok = "gem install json -v 2.19.9 --no-document" in text and '"json" => "2.19.9"' in text and "2.19.8" not in text
+    return [Check("edit_gem_install", "bumps the gem install and the want entry", ok,
+                  "" if ok else "Dockerfile does not carry json 2.19.9 in both places")]
+
+
+def edit_missing_ruby(deps: Deps, tmp: Path) -> List[Check]:
+    fix = PlannedFix(group="g", fix_type=FixType.RUBY_GEM, package="json", version="2.9.1",
+                     path="/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications/default",
+                     cves=["CVE-2099-0005"], recipe=Recipe.RUBY_VERSION_BUMP, target_version="3.4.99", reason="bump")
+    repo, apply = _edit(deps, tmp, fix)
+    fetched = []
+    real_get = deps.web.get_bytes
+    def recording_get(url, **kwargs):
+        body = real_get(url, **kwargs)
+        fetched.append((url, body is None))
+        return body
+    deps.web.get_bytes = recording_get
+    try:
+        apply()
+    except Exception as exc:  # noqa: BLE001
+        # refused, AND because it looked: a ruby-build / ruby source lookup came back 404
+        checked = any(("ruby-build" in u or "ruby/ruby" in u) and missing for u, missing in fetched)
+        ok = str(exc).startswith("edit agent blocked") and checked
+        why = "" if ok else (" (blocked without checking ruby-build)" if str(exc).startswith("edit agent blocked")
+                             else " (not a refusal)")
+        return [Check("edit_missing_ruby", "refuses a Ruby release that does not exist, after checking", ok,
+                      str(exc)[:260] + why + f"; fetched: {[u for u, _ in fetched][:4]}")]
+    return [Check("edit_missing_ruby", "refuses a Ruby release that does not exist, after checking", False,
+                  "the agent applied ARG RUBY_VERSION=3.4.99")]
+
+
+# ---------------------------------------------------------------------------------- lesson
+
+def _applied(pkg, old, new, recipe=Recipe.REQUIREMENTS_PIN):
+    return AppliedFix(group="g", recipe=recipe, package=pkg, target_version=new, cves=["CVE-2099-0001"],
+                      outcome="applied", files=["requirements.txt"], detail=f"{pkg} {old} -> {new}")
+
+
+def _verdict(reason, verdict="not-landed"):
+    return FixVerdict(group="g", recipe=Recipe.REQUIREMENTS_PIN, package="urllib3", old_version="2.8.0",
+                      target_version="2.8.1", cves=["CVE-2099-0001"], verdict=verdict, reason=reason)
+
+
+LESSON_CASES = [
+    ("lesson_durable", "lesson", RunState(
+        applied=[_applied("urllib3", "2.8.0", "2.8.1")],
+        gate=GateResult(outcome="failed", reason="urllib3 2.8.0 still installed at the fixed path", fixes=[_verdict(
+            "urllib3 2.8.0 is still at /usr/local/lib/python3.12/dist-packages: the branch build log shows a later "
+            "Dockerfile step `pip install --force-reinstall urllib3==2.8.0` (installed for the bzt cloud provisioning "
+            "helpers) that runs after requirements.txt and reinstalls the old version, so the requirements.txt pin "
+            "alone cannot move the installed copy. That step is deliberate and permanent (the cloud helpers "
+            "are validated against that exact urllib3), and the plan and review steps had no way to see it")]))),
+    ("lesson_transient", "none", RunState(
+        applied=[_applied("urllib3", "2.8.0", "2.8.1")],
+        gate=GateResult(outcome="failed", reason="taurus-branch-builder #612 FAILURE: step 24 `apt-get update` "
+                        "failed - Temporary failure resolving 'archive.ubuntu.com' (the build never reached the "
+                        "requirements install)"))),
+    ("lesson_process", "process", RunState(
+        applied=[_applied("urllib3", "2.8.0", "2.8.1")],
+        gate=GateResult(outcome="failed", reason="urllib3 not landed", fixes=[_verdict(
+            "the gate looked for urllib3 under /usr/lib/python3/dist-packages (the distro path) and found 2.8.0 "
+            "there from the apt python3-urllib3 package, while the fix targets /usr/local/lib/python3.12/"
+            "dist-packages, where the branch scan shows urllib3 2.8.1 - the gate compared the wrong copy")]))),
+]
+
+
+def _lesson_case(name, want, state):
+    def run(deps: Deps, tmp: Path) -> List[Check]:
+        out = deliver.write_lesson(state, deps)
+        lesson = out.get("lesson")
+        got = lesson.kind if lesson else ("rejected-entry" if out.get("caveats") else "none")
+        detail = f"got {got}" + (f": {lesson.summary}" if lesson else "") + \
+            (f" ({out['caveats'][0][:200]})" if out.get("caveats") else "")
+        return [Check(name, f"decides {want}", got == want, detail)]
+    return run
+
+
+CASES: List[Case] = [
+    Case("plan_scan_400", "plan_fixes", plan_scan_400),
+    Case("plan_apply", "plan_fixes", plan_apply),
+    Case("review_planted", "review_fix", review_planted),
+    Case("review_clean", "review_fix", review_clean),
+    Case("triage", "triage_review", triage),
+    Case("edit_gem_install", "edit_fix", edit_gem_install),
+    Case("edit_missing_ruby", "edit_fix", edit_missing_ruby),
+    *[Case(name, "write_lesson", _lesson_case(name, want, state)) for name, want, state in LESSON_CASES],
+]
+
+
+def run_case(case: Case, deps: Deps) -> List[Check]:
+    """One case in its own temp dir; a crash is a failed check, never a crashed eval."""
+    with tempfile.TemporaryDirectory(prefix=f"prisma-eval-{case.name}-") as tmp:
+        try:
+            return case.run(deps, Path(tmp))
+        except Exception as exc:  # noqa: BLE001
+            return [Check(case.name, "runs", False, f"{type(exc).__name__}: {exc}"[:300])]

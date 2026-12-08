@@ -68,6 +68,18 @@ def _json_from_text(text: str) -> dict:
     return best[1]
 
 
+def _unreachable(exc: BaseException) -> bool:
+    """A timeout or a connection failure (any provider's client), not an answer the model gave."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, (TimeoutError, ConnectionError)) or any(
+                word in type(exc).__name__ for word in ("Timeout", "Connection", "ConnectError")):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def structured(model, schema, messages):
     """Ask `model` for an answer matching the pydantic `schema`.
 
@@ -81,6 +93,8 @@ def structured(model, schema, messages):
             result = model.with_structured_output(schema, **kwargs).invoke(messages)
             return result if isinstance(result, schema) else schema.model_validate(result)
         except Exception as exc:  # noqa: BLE001 - e.g. a provider 400 for this method: try the next one
+            if _unreachable(exc):
+                raise          # another method would wait just as long: a slow model costs one timeout, not three
             errors.append(f"{kwargs or 'default'}: {type(exc).__name__}: {exc}"[:200])
     import json
     try:
