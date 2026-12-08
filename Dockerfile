@@ -159,6 +159,7 @@ RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python${PYTH
 #   libp11-kit0 (p11-kit):  CVE-2026-18938, CVE-2026-13757 (-> 0.25.3-4ubuntu2.2)
 #   libattr1 (attr):        CVE-2026-54371 (-> 1:2.5.2-1ubuntu0.1)
 #   coreutils:              CVE-2025-5278 (-> 9.4-3ubuntu6.3)
+#   libzstd1 (libzstd):     CVE-2026-124851 (-> 1.5.5+dfsg2-2ubuntu0.1)
 # libp11-kit0, libattr1 and coreutils (and also libgcrypt20 / the ncurses libs) ship in the
 # ubuntu:24.04 base image at exactly the flagged versions and are not reinstalled by any earlier
 # apt-get install, so a plain rebuild never picks up their fixes -- only an explicit --only-upgrade
@@ -210,6 +211,7 @@ RUN apt-get update && \
         wget \
         libp11-kit0 \
         libattr1 \
+        libzstd1 \
         coreutils && \
     rm -rf /var/lib/apt/lists/*
 
