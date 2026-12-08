@@ -99,7 +99,10 @@ class AgentTools:
                 or not url.startswith(FETCH_PREFIXES):
             return f"REFUSED: only https GETs under {list(FETCH_PREFIXES)}"
         try:
-            return self._fetch(url)[:MAX_TOOL_OUTPUT]
+            body = self._fetch(url)
+            # say so when cut: a cut listing read as complete gives a wrong answer
+            return body if len(body) <= MAX_TOOL_OUTPUT else \
+                body[:MAX_TOOL_OUTPUT] + f"\n[truncated: {len(body) - MAX_TOOL_OUTPUT} more characters]"
         except Exception as exc:  # noqa: BLE001
             return f"ERROR: {type(exc).__name__}: {exc}"[:500]
 

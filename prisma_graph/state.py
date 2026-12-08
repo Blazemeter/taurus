@@ -224,6 +224,18 @@ class BranchBuild(BaseModel):
     image: Optional[str] = None
 
 
+class PruneCheck(BaseModel):
+    """A temporary fix (a Dockerfile step under a `# remove when ...` marker) and whether its removal
+    condition is met now. Report only (SKILL.md step 7's pruning): nothing is removed."""
+    line: int                        # the marker's line in the base Dockerfile
+    marker: str                      # the marker line, without the leading "#"
+    cves: List[str] = Field(default_factory=list)       # what the workaround is for
+    in_scan: List[str] = Field(default_factory=list)    # those the baseline scan still flags
+    verdict: Literal["met", "not-met", "unknown"] = "unknown"
+    evidence: str = ""
+    sources: List[str] = Field(default_factory=list)    # the fetched URLs that showed it
+
+
 class FixVerdict(BaseModel):
     """Check 1 for one applied fix."""
     group: str
@@ -334,6 +346,7 @@ class RunState(BaseModel):
     branch_inventory: Dict[str, List[str]] = Field(default_factory=dict)   # "name\x00version" -> paths
     ruby_check: str = ""        # the printed `Ruby CVE check OK: ...` line of the branch build, if any
     gate: Optional[GateResult] = None
+    prune_checks: List[PruneCheck] = Field(default_factory=list)   # report only
 
     # reporting and delivery (later phases)
     counts: Optional[Counts] = None

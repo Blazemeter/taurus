@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from prisma_graph.classify import table_order
 from prisma_graph.deps import Deps
+from prisma_graph.nodes import prune
 from prisma_graph.outcomes import BLOCKED, blocked_rows, fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
 from prisma_graph.state import Bucket, Label, Pending, PrKind, RunState
 
@@ -108,6 +109,7 @@ def report(state: RunState, deps: Deps) -> dict:
 
     lines += [f"report: {x}" for x in out_of_scope(state.findings)]
     lines += [f"report: {x}" for x in manual_items(state.findings)]
+    lines += [f"report: {x}" for x in prune.report_lines(state.prune_checks)]
     lines += [f"report: {x}" for x in summary(state, deps)]
 
     for caveat in state.caveats:

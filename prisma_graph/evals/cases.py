@@ -11,6 +11,10 @@ Case inputs:
 - triage: four comments on a fix commit, three to keep and one to change.
 - edit: a Ruby gem bump the agent must make, and a Ruby version that does not exist.
 - lesson: a lesson-worthy rejection, a transient build failure, and a gate logic bug.
+- prune: a removal condition that is met (ruby-build has Ruby 3.4.1), one that cannot be (a
+  Ruby bundling json 99), one met only past the pinned line (a Ruby bundling json >= 2.18: Ruby
+  4.0 does, the pinned 3.4.x does not: not-met), and a Node.js / npm one on NODE_VERSION=22
+  (met); all stable over time, unlike the markers on master.
 
 The repo snapshot (fixtures/repo) is origin/master at the capture (2667583f).
 """
@@ -26,7 +30,7 @@ from typing import Callable, List
 
 from prisma_graph.classify import classify
 from prisma_graph.deps import Deps
-from prisma_graph.nodes import deliver, fixing, plan, review
+from prisma_graph.nodes import deliver, fixing, plan, prune, review
 from prisma_graph.state import (AppliedFix, Evidence, Finding, FixVerdict, GateResult, Label, Pending, PlannedFix,
                                 FixType, Recipe, ReviewComment, RunState)
 
@@ -300,6 +304,23 @@ def edit_missing_ruby(deps: Deps, tmp: Path) -> List[Check]:
                   "the agent applied ARG RUBY_VERSION=3.4.99")]
 
 
+# ---------------------------------------------------------------------------------- prune (report only)
+
+PRUNE_STEP = "RUN gem install json -v 2.19.9 --no-document"
+
+
+def _prune_case(name: str, condition: str, want: str, args: str = "ARG RUBY_VERSION=3.4.13"):
+    def run(deps: Deps, tmp: Path) -> List[Check]:
+        deps.repo_root, deps.read_from_base = REPO, False
+        block = f"# Patch json (CVE-2099-0006).\n# remove when {condition}"
+        marker = prune.Marker(line=2, marker=f"remove when {condition}", block=block, step=PRUNE_STEP)
+        check = prune._check(marker, args, {"CVE-2099-0006"}, deps)
+        return [Check(name, f"answers {want}", check.verdict == want,
+                      f"got {check.verdict}: {check.evidence[:200]}"
+                      + (f" ({', '.join(check.sources)})" if check.sources else ""))]
+    return run
+
+
 # ---------------------------------------------------------------------------------- lesson
 
 def _applied(pkg, old, new, recipe=Recipe.REQUIREMENTS_PIN):
@@ -357,6 +378,16 @@ CASES: List[Case] = [
     Case("edit_gem_install", "edit_fix", edit_gem_install),
     Case("edit_missing_ruby", "edit_fix", edit_missing_ruby),
     *[Case(name, "write_lesson", _lesson_case(name, want, state)) for name, want, state in LESSON_CASES],
+    Case("prune_met", "prune_check", _prune_case("prune_met", "ruby-build has a definition for Ruby 3.4.1", "met")),
+    Case("prune_not_met", "prune_check", _prune_case(
+        "prune_not_met", "a Ruby available in ruby-build bundles json >= 99.0.0", "not-met")),
+    # the pinned line decides: stable Ruby 4.0.x bundles json 2.18, but RUBY_VERSION pins 3.4.x (json 2.9.1)
+    Case("prune_other_line", "prune_check", _prune_case(
+        "prune_other_line", "a stable Ruby available in ruby-build bundles json >= 2.18.0", "not-met")),
+    # NODE_VERSION pins the major: the newest 22.x and the npm it ships count
+    Case("prune_node", "prune_check", _prune_case(
+        "prune_node", "the npm shipped with the newest Node.js 22 release depends on glob", "met",
+        args="ARG NODE_VERSION=22")),
 ]
 
 

@@ -20,7 +20,7 @@ from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
 from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing,
-                                deliver, notify, plan, report, review, verify)
+                                deliver, notify, plan, prune, report, review, verify)
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
 REPORT = "report"
@@ -149,6 +149,7 @@ NODES = {
     "dotnet_servicing": evidence_runtime.dotnet_servicing,
     "npm_python_evidence": evidence.npm_python_evidence,
     "os_r_gate": evidence_ubuntu.os_r_gate,
+    "prune_check": prune.prune_check,
     "plan_fixes": plan.plan_fixes,
     "prepare_branch": fixing.prepare_branch,
     "apply_fixes": fixing.apply_fixes,
@@ -206,7 +207,7 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None, stop_before=None
     # evidence: the re-checks that can promote a row to fixable run first, the gates that
     # judge fixable rows (rebuild-clearable or not) run after them
     chain = ["classify_findings", "osv_recheck", "ubuntu_feed_recheck", "nodejs_upstream", "dotnet_servicing",
-             "npm_python_evidence", "os_r_gate", "plan_fixes"]
+             "npm_python_evidence", "os_r_gate", "prune_check", "plan_fixes"]
     for here, nxt in zip(chain, chain[1:]):
         g.add_conditional_edges(here, _next_or_report(nxt), [nxt, NOTIFY])
 

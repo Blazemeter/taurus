@@ -95,15 +95,40 @@ def lesson_answers(right=True):
     return [lesson, none, process] if right else [none, lesson, lesson]
 
 
+PRUNE_SRC = "https://api.github.com/repos/rbenv/ruby-build/contents/share/ruby-build/3.4.1"
+NODE_INDEX = "https://nodejs.org/dist/index.json"
+
+
+def prune_answers(right=True):
+    met = [call("fetch_url", url=PRUNE_SRC),
+           AIMessage(content=json.dumps({"cves": ["CVE-2099-0006"], "verdict": "met", "evidence": "listed",
+                                         "sources": [PRUNE_SRC]}))]
+    json_rb = "https://raw.githubusercontent.com/ruby/ruby/v4_0_10/ext/json/lib/json/version.rb"
+    not_met = [call("fetch_url", url=json_rb),
+               AIMessage(content=json.dumps({"cves": [], "verdict": "not-met", "evidence": "4.0.10 bundles json 2.19.9",
+                                             "sources": [json_rb]}))]
+    other_line = [call("fetch_url", url=PRUNE_SRC),
+                  AIMessage(content=json.dumps({"verdict": "not-met", "evidence": "4.0 is another line",
+                                                "sources": [PRUNE_SRC]}))]
+    node = [call("nodejs_release", major=22),
+            AIMessage(content=json.dumps({"verdict": "met", "evidence": "npm 10.9.4", "sources": [NODE_INDEX]}))]
+    if not right:
+        wrong = [AIMessage(content=json.dumps({"verdict": "met", "sources": [PRUNE_SRC]}))]    # never fetched it
+        return wrong * 4
+    return met + not_met + other_line + node
+
+
 def scripted(right=True):
     return ScriptedLLM({"plan_fixes": plan_answers(right), "review_fix": review_answers(right),
                         "triage_review": triage_answer(right), "edit_fix": edit_answers(right),
-                        "write_lesson": lesson_answers(right)})
+                        "write_lesson": lesson_answers(right), "prune_check": prune_answers(right)})
 
 
 def http_404():
     from prisma_graph.tests.fakes import ruby_world
-    return ruby_world(rubies=())          # ruby-build has no 3.4.99; rubygems has json 2.19.9
+    from prisma_graph.tests.fakes import FakeResponse
+    http = ruby_world(rubies=("3.4.1",))
+    return http.on("GET", "nodejs.org/dist/index.json", FakeResponse(body=[{"version": "v22.1.0", "npm": "10.9.4"}]))  # ruby-build has 3.4.1 (prune), not 3.4.99; rubygems has json 2.19.9
 
 
 def run_all(llm, capsys):
@@ -114,14 +139,14 @@ def run_all(llm, capsys):
 def test_right_answers_pass_every_check(capsys):
     code, out = run_all(scripted(True), capsys)
     assert code == 0, out
-    assert "25/25 checks passed" in out
+    assert "29/29 checks passed" in out
 
 
 def test_wrong_answers_fail_every_model_check(capsys):
     code, out = run_all(scripted(False), capsys)
     assert code == 1
     # the one pass: Ruby 3.4.99 is refused by the graph's own target check, whatever the model says
-    assert "1/25 checks passed" in out and "PASS  edit_missing_ruby" in out, out
+    assert "1/29 checks passed" in out and "PASS  edit_missing_ruby" in out, out
 
 
 def test_a_crashing_case_is_a_failed_check_not_a_crashed_eval():
