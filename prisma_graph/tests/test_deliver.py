@@ -33,7 +33,8 @@ def finding(cve, label=None, bucket=Bucket.FIXABLE, pkg="urllib3", sev="high", f
 
 
 def counts(x=2, y=0, r=0, z=1):
-    return Counts(fixable=x, fixed=y, rebuild_clearable=r, not_actionable=z, z_breakdown={"jmeter-gatling": z})
+    return Counts(fixable=x, fixed=y, rebuild_clearable=r, not_actionable=z, z_breakdown={"jmeter-gatling": z},
+                  provisional=False)
 
 
 def verdict(v="landed"):
@@ -42,7 +43,7 @@ def verdict(v="landed"):
 
 
 def passed_gate():
-    return GateResult(outcome="passed", fixes=[verdict()], reason="all landed")
+    return GateResult(outcome="passed", fixes=[verdict()], reason="all landed", aggregate="baseline 3 -> branch 2")
 
 
 def failed_gate():
@@ -272,7 +273,8 @@ def fix_state(**kw):
                 finding("CVE-3", label=Label.JMETER_GATLING, bucket=Bucket.NOT_ACTIONABLE, pkg="tika", sev="critical")]
     base = dict(delivery=PrKind.FIX, delivery_branch="CVE-fixes_2026-12-04", fix_branch="CVE-fixes_2026-12-04",
                 gate=passed_gate(), counts=counts(x=2, y=1), findings=findings,
-                branch_build=BranchBuild(number=700, result="SUCCESS"), review_note="1 comment")
+                branch_build=BranchBuild(number=700, result="SUCCESS"),
+                review_note="reviewed by `review_fix` on m (2 turns): 0 comment(s)")
     return RunState(**{**base, **kw})
 
 
@@ -298,9 +300,13 @@ def test_the_fix_pr_body_is_short_ascii_and_in_words():
     title, body = sent["title"], sent["body"]
     assert title == "CVE fixes - 2026-12-04" and sent["base"] == "master" and sent["head"] == "CVE-fixes_2026-12-04"
     body.encode("ascii")
-    assert "Fixable in taurus, this run: 2 detected -> 1 fixed." in body
-    assert "| CVE-1 | high | urllib3 | 2.8.0 | 2.9.0 |" in body and "#700" in body
-    assert "major-jump: ruby" in body and "CVE-1" not in body.split("Fixable but not fixed")[1]
+    assert body.startswith("3 CVEs in the scan. Fixable now: 1 -> 1 gone in the branch scan (build #700): "
+                           "1 by this run's fix.")
+    assert "| CVE-1 | high | urllib3 | 2.8.0 | 2.9.0 | this PR - gone in branch build #700 |" in body
+    assert "Not fixable now: 2" in body
+    assert "| Only a new major version has the fix, and it would break taurus or a tool | 1 |" in body
+    assert "| JMeter / Gatling bundled jars (out of scope) | 1 |" in body
+    assert "fixable" not in body.split("Not fixable now")[1].replace("Not fixable", "")
     assert not any(f" {letter} " in body for letter in ("X", "Y", "R", "Z"))
     assert len(body.splitlines()) < 30
 
@@ -335,7 +341,7 @@ def test_the_review_line_counts_only_applied_changes():
     review = [ReviewComment(id="1", file="f", severity="minor", issue="i", decision="change", outcome="applied (ok)"),
               ReviewComment(id="2", file="f", severity="minor", issue="i", decision="change", outcome="reverted: red")]
     _, body = deliver.pr_text(fix_state(review=review), deps_for())
-    assert "1 change(s) applied, 1 not applied or kept as is" in body
+    assert "Review: independent review step on m: 2 comment(s), 1 applied." in body      # the model that reviewed
 
 
 # ---------------------------------------------------------------------------------- the graph and the report
@@ -390,5 +396,8 @@ def test_report_lists_out_of_scope_manual_and_summary():
     assert "MANUAL INTERVENTION REQUIRED" in text and "CVE-4" in text and "CVE-6" in text
     assert "PR #77 fix https://pr/77" in text and "Jira: not part of the graph yet" in text
     assert "Slack: not part of the graph yet" in text
-    assert "CVE-1: urllib3 2.8.0 -> 2.9.0" in text and "CVE-2: ruby - major-jump" in text
-    assert "criticals this run: 1 (jmeter-gatling)" in text
+    assert "CVE-1: urllib3 2.8.0 -> 2.9.0" in text
+    assert "Not fixable now - a fix exists but is blocked (1 CVEs):" in text
+    assert "ruby (1 CVE, major-jump): Only a new major version has the fix" in text
+    assert "Not fixable in this repo: 1 (monitor only); criticals this run: 1 (jmeter-gatling)" in text
+    assert "report: 3 CVEs in the scan. Fixable now: 1 -> 1" in text

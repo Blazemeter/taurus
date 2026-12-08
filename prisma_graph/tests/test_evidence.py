@@ -269,7 +269,7 @@ def test_full_run_resolves_npm_evidence_and_reports_r():
     faker = next(f for f in final.findings if f.package == "@faker-js/faker")
     assert faker.classification.label is Label.REBUILD_CLEARABLE
     assert final.counts.rebuild_clearable == 1
-    assert any(l.startswith("report: Rebuild-clearable: 1") for l in final.log)
+    assert any("expected gone after merge (1 by the rebuild)" in l for l in final.log if l.startswith("report:"))
     assert any(l.startswith("recount: X") for l in final.log)
 
 

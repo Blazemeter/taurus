@@ -490,7 +490,7 @@ def test_full_run_with_push_and_branch_build_verifies_the_fix(repo):
     assert final.stop_reason is None and final.pushed and final.gate.outcome == "passed"
     assert f"refs/heads/{final.fix_branch}" in git(repo, "ls-remote", "origin")
     assert final.counts.fixed == 1 and final.counts.fixable == 1
-    assert "report: Fixable in taurus, this run: 1 detected -> 1 fixed" in final.log
+    assert any("Fixable now: 1 -> 1 gone in the branch scan" in l for l in final.log if l.startswith("report: "))
     assert any(l.startswith("report: decision gate: passed") for l in final.log)
 
 

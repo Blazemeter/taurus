@@ -382,7 +382,7 @@ def test_full_run_classifies_every_finding_and_reports_the_step5_headline():
     assert all(x.classification is not None for x in final.findings)
     assert final.counts.raw_total == 5
     assert not final.counts.provisional          # every pending item was resolved by the evidence steps
-    headline = [l for l in final.log if "Fixable in taurus, this run:" in l]
+    headline = [l for l in final.log if "CVEs in the scan. Fixable now:" in l and l.startswith("report: ")]
     assert headline and "provisional" not in headline[0]
     report_lines = [l for l in final.log if l.startswith("report:")]
     assert report_lines.index(headline[0]) < next(i for i, l in enumerate(report_lines) if "raw scan rows" in l)

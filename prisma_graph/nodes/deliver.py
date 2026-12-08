@@ -29,6 +29,7 @@ from prisma_graph.guard import DRY_RUN_PREFIX, Action
 from prisma_graph.llm import structured
 from prisma_graph.nodes.evidence import _err
 from prisma_graph.nodes.plan import LESSONS
+from prisma_graph.outcomes import fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
 from prisma_graph.state import Bucket, Label, Lesson, PrKind, RunState
 
 LESSONS_REL = "prisma_graph/lessons_learned.md"
@@ -321,31 +322,34 @@ def _ascii(text: str) -> str:
 
 def pr_text(state: RunState, deps: Deps):
     """(title, body): short, in words (never X/Y/R/Z), plain ASCII."""
-    c = state.counts
     date = deps.now().date().isoformat()
-    x, y, r, z = c.fixable, c.fixed, c.rebuild_clearable, c.not_actionable
-    headline = f"Fixable in taurus, this run: {x} detected -> {y} fixed."
+    # only a fix PR is described by its branch scan: an R-only PR merges no scanned change
+    use_scan = state.delivery is PrKind.FIX
+    o = outcomes(state, use_scan=use_scan)
+    headline = o.headline()
     lines: List[str] = []
     lesson = state.lesson if state.lesson and state.lesson.kind == "lesson" else None
     process = state.lesson if state.lesson and state.lesson.kind == "process" else None
 
     if state.delivery is PrKind.FIX:
         title = f"CVE fixes - {date}"
-        lines += [headline]
-        if r:
-            lines.append(f"Rebuild-clearable: {r} - no code change; merging this PR republishes unstable and is "
-                         "expected to clear them.")
-        lines += ["", "| CVE | Severity | Package | From | To |", "|---|---|---|---|---|"]
+        b = state.branch_build
+        lines += [headline, "", "| CVE | Severity | Package | From | To | How |", "|---|---|---|---|---|---|"]
         for v in state.gate.of("landed"):
             sev = _severity(state, v.cves)
             for cve in v.cves:
-                lines.append(f"| {cve} | {sev} | {v.package} | {v.old_version} | {v.target_version} |")
-        b = state.branch_build
-        lines += ["", f"Verified before opening: taurus-branch-builder #{b.number} built the branch, integration "
-                      "passed, and the branch scan shows the old versions gone (decision gate passed)."]
+                row = next((f for f in state.findings if f.cve_id == cve and f.package == v.package), None)
+                how = fixed_how(state, row) if row else "this PR"
+                lines.append(f"| {cve} | {sev} | {v.package} | {v.old_version} | {v.target_version} | {how} |")
+        for f in rebuild_rows(state):
+            to = ", ".join(f.classification.fixed_versions) or "-"
+            lines.append(f"| {f.cve_id} | {f.severity} | {f.package} | {f.version} | {to} | "
+                         f"{rebuild_how(state, f, use_scan)} |")
+        lines += ["", f"Verified before opening: taurus-branch-builder #{b.number} built the branch and integration "
+                      "passed; the decision gate passed."]
     elif state.delivery is PrKind.R_ONLY:
         title = f"Republish to clear rebuild-clearable CVEs - {date}"
-        lines += [headline, f"Rebuild-clearable: {r} - fixes published after the image was built; no code change.",
+        lines += [headline, "Rebuild-clearable: fixes published after the image was built; no code change.",
                   "", "No code fix in this PR and no branch-build verification: there is nothing to verify. Merging "
                   "rebuilds and republishes unstable, which is expected to clear the findings below; a --no-cache "
                   "rebuild can also bring newly disclosed CVEs, so a scan after the merge confirms the result.", ""]
@@ -371,22 +375,26 @@ def pr_text(state: RunState, deps: Deps):
         lines += ["", f"Lesson recorded in `{LESSONS_REL}`: {lesson.summary}"]
     if process:
         lines += ["", f"Code change needed (not a notes entry): {process.summary}"]
-    not_landed = _rows(state, lambda c: c.bucket is Bucket.FIXABLE and not c.fixed
-                       and c.label is not Label.REBUILD_CLEARABLE)
-    if not_landed and state.delivery is PrKind.FIX:
-        by_label = {}
-        for f in not_landed:
-            label = f.classification.label
-            by_label.setdefault(label.value if label else "unlabelled", set()).add(f.package)
-        lines += ["", "Fixable but not fixed this run: " + "; ".join(
-            f"{label}: {', '.join(sorted(p))}" for label, p in sorted(by_label.items()))]
+    missed = sorted({f.package for f in not_landed_rows(state)})
+    if missed:
+        lines += ["", f"Fixable now but did not land this run: {', '.join(missed)} (see the run report)."]
     if state.review_note and state.delivery is PrKind.FIX:
-        applied = [cm for cm in state.review if (cm.outcome or "").startswith("applied")]
-        lines += ["", f"Review: {state.review_note}; {len(applied)} change(s) applied"
-                      + (f", {len(state.review) - len(applied)} not applied or kept as is" if state.review else "") + "."]
-    breakdown = ", ".join(f"{k} {v}" for k, v in c.z_breakdown.items())
-    lines += ["", f"Not actionable in this repo: {z} ({breakdown})."]
+        lines += ["", _review_line(state, deps)]
+    if o.unclassified:
+        lines += ["", f"Unclassified (no rule matched, needs a human): {o.unclassified}"]
+    lines += ["", o.not_fixable_line(), "", "| Why | CVEs |", "|---|---|"]
+    lines += [f"| {why} | {n} |" for why, n in o.not_fixable]
     return _ascii(title), _ascii("\n".join(lines).strip() + "\n")
+
+
+def _review_line(state: RunState, deps: Deps) -> str:
+    if not state.review_note.startswith("reviewed by"):
+        return f"Review: {state.review_note}."          # e.g. no automated review ran, and why
+    applied = sum(1 for cm in state.review if (cm.outcome or "").startswith("applied"))
+    recorded = re.search(r"\bon (\S+) \(", state.review_note)       # the model that actually reviewed
+    model = recorded.group(1) if recorded else deps.config.model_for("review_fix").model
+    return (f"Review: independent review step on {model}: {len(state.review)} comment(s)"
+            + (f", {applied} applied" if state.review else "") + ".")
 
 
 def _rows(state: RunState, pred):

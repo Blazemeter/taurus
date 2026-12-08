@@ -44,7 +44,7 @@ def test_a_run_continues_in_a_new_process_from_the_state_file(tmp_path, capsys):
 
     assert main(["run", "--state-file", str(state), "--resume"], deps_factory=factory()) == 0
     out = capsys.readouterr().out
-    assert "report: Fixable in taurus, this run:" in out
+    assert "CVEs in the scan. Fixable now:" in out
 
     assert main(["run", "--state-file", str(state), "--resume"], deps_factory=factory()) == 0
     assert "already finished" in capsys.readouterr().out

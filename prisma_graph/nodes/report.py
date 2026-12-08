@@ -8,17 +8,9 @@ from __future__ import annotations
 
 from prisma_graph.classify import table_order
 from prisma_graph.deps import Deps
+from prisma_graph.outcomes import BLOCKED, blocked_rows, fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
 from prisma_graph.state import Bucket, Label, Pending, PrKind, RunState
 
-Z_TEXT = {
-    "jmeter-gatling": "JMeter/Gatling bundled jars (monitor only)",
-    "k6-internal": "k6 binary internals",
-    "jdk-later-major": "JDK fixes only in a later Java major",
-    "distro-pip": "distro (apt) pip",
-    "no-released-patch": "no released patch (open/needed/deferred)",
-    "ubuntu-esm": "Ubuntu Pro ESM only",
-    "dotnet-no-servicing": ".NET SDK rows with no servicing fix (manual)",
-}
 PENDING_TEXT = {
     "r-gate": "rebuild-clearable gate (provenance + build-start date)",
     "npm-lockfile": "latest npm 11.x lockfile check",
@@ -72,13 +64,10 @@ def report(state: RunState, deps: Deps) -> dict:
 
     c = state.counts
     if c is not None:
-        tag = " (provisional - evidence pending)" if c.provisional else ""
-        lines.append(f"report: Fixable in taurus, this run: {c.fixable} detected -> {c.fixed} fixed{tag}")
-        if c.rebuild_clearable:
-            lines.append(f"report: Rebuild-clearable: {c.rebuild_clearable} - no code change needed; "
-                         "a republish of current master clears these")
-        z = ", ".join(f"{Z_TEXT.get(k, k)} {v}" for k, v in c.z_breakdown.items())
-        lines.append(f"report: Not actionable in this repo: {c.not_actionable} ({z})")
+        o = outcomes(state)
+        lines.append(f"report: {o.headline()}")
+        lines.append(f"report: {o.not_fixable_line()}")
+        lines += [f"report:   {n:4}  {why}" for why, n in o.not_fixable]
         if c.unclassified:
             lines.append(f"report: Unclassified (no rule matched, needs review): {c.unclassified}")
         sev = c.raw_by_severity
@@ -191,9 +180,8 @@ def summary(state: RunState, deps: Deps) -> list:
     c = state.counts
     if c is None:
         return []
-    out = ["SUMMARY", f"  Fixable in taurus (this run): {c.fixable} detected -> {c.fixed} fixed"]
-    if c.rebuild_clearable:
-        out.append(f"  Rebuild-clearable: {c.rebuild_clearable} (a subset of fixable-not-fixed; no code change)")
+    o = outcomes(state)
+    out = ["SUMMARY", f"  {o.headline()}"]
     b = state.branch_build
     if b and b.number:
         out.append(f"  Branch image scan (taurus-branch-builder #{b.number}): build {b.result or '-'}")
@@ -212,20 +200,38 @@ def summary(state: RunState, deps: Deps) -> list:
     if state.gate:
         landed = state.gate.of("landed")
         if landed:
-            out.append("  Fixed (old version gone in the branch scan):")
-            out += [f"    {', '.join(v.cves)}: {v.package} {v.old_version} -> {v.target_version}" for v in landed]
-    missed = _distinct(state.findings, lambda cl: cl.bucket is Bucket.FIXABLE and not cl.fixed
-                       and cl.label is not Label.REBUILD_CLEARABLE)
+            out.append("  Fixed (old version gone from the branch image):")
+            for v in landed:
+                row = next((f for f in state.findings if f.cve_id in v.cves and f.package == v.package), None)
+                out.append(f"    {', '.join(v.cves)}: {v.package} {v.old_version} -> {v.target_version}"
+                           + (f": {fixed_how(state, row)}" if row else ""))
+    rebuilt = rebuild_rows(state)
+    if rebuilt:
+        out.append("  Rebuild-clearable (no code change):")
+        out += [f"    {f.cve_id}: {f.package} {f.version} -> {', '.join(f.classification.fixed_versions) or '-'}: "
+                f"{rebuild_how(state, f)}" for f in rebuilt]
+    missed = not_landed_rows(state)
     if missed:
-        out.append("  Fixable but did NOT land:")
+        out.append("  Fixable now but did NOT land:")
         out += [f"    {f.cve_id}: {f.package} - {f.classification.label.value if f.classification.label else 'unlabelled'}"
                 for f in missed[:LIST_CAP]]
         if len(missed) > LIST_CAP:
             out.append(f"    ... and {len(missed) - LIST_CAP} more")
+    blocked = blocked_rows(state)
+    if blocked:
+        # per package: why it is not fixable now, and what would lift it (the plan step's reason)
+        by_pkg = {}
+        for f, label in blocked:
+            by_pkg.setdefault((f.package, label), []).append(f)
+        out.append(f"  Not fixable now - a fix exists but is blocked ({len({f.cve_id for f, _ in blocked})} CVEs):")
+        for (pkg, label), rows in sorted(by_pkg.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+            why = rows[0].classification.note.rsplit("plan: ", 1)[-1] if "plan: " in rows[0].classification.note \
+                else BLOCKED[Label(label)]
+            out.append(f"    {pkg} ({len(rows)} CVE{'s' if len(rows) > 1 else ''}, {label}): {why[:220]}")
     crit = _distinct(state.findings, lambda cl: cl.bucket is Bucket.NOT_ACTIONABLE)
     crit = [f for f in crit if f.severity == "critical"]
     crit_labels = sorted({f.classification.label.value for f in crit if f.classification.label})
-    out.append(f"  Not actionable in this repo: {c.not_actionable} (monitor only); criticals this run: "
+    out.append(f"  Not fixable in this repo: {c.not_actionable} (monitor only); criticals this run: "
                + (f"{len(crit)} ({', '.join(crit_labels)})" if crit else "none"))
     out.append("  Slack: not part of the graph yet")
     if state.republish_note:
