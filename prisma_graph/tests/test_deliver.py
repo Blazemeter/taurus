@@ -1,0 +1,493 @@
+"""Phase 7: the lesson step, the delivery decision, the delivery branch/commit/push/PR, and the
+step-18/19 report (SKILL.md steps 15-19, without Jira and Slack)."""
+import subprocess
+
+import pytest
+
+from prisma_graph.nodes import deliver, report
+from prisma_graph.nodes.plan import LESSONS
+from prisma_graph.state import (Bucket, Classification, Counts, FixVerdict, Finding, GateResult, Label, Lesson,
+                                NewCve, PrKind, Recipe, RunState, BranchBuild)
+from prisma_graph.tests.fakes import FakeHttp, FakeLLM, FakeResponse, Shell, git_repo
+from prisma_graph.tests.helpers import make_deps
+
+LESSONS_TEXT = "# Lessons\n\n## Python\n\n### Old entry\nold rule\n\n---\n\n## OS packages\n\n### apt\nrule\n"
+PULLS = r"api\.github\.com/repos/Blazemeter/taurus/pulls"
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return git_repo(tmp_path, {"Dockerfile": "FROM x\n", deliver.LESSONS_REL: LESSONS_TEXT})
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True).stdout
+
+
+def finding(cve, label=None, bucket=Bucket.FIXABLE, pkg="urllib3", sev="high", fixed=False, note="", detail=""):
+    from prisma_graph.state import Evidence, Pending
+    ev = [Evidence(kind=Pending.R_GATE, verdict="rebuild-clearable", detail=detail)] if detail else []
+    return Finding(cve_id=cve, severity=sev, package=pkg, version="1.0", path="/p",
+                   classification=Classification(bucket=bucket, category="1", label=label, fixed=fixed,
+                                                 note=note, evidence=ev))
+
+
+def counts(x=2, y=0, r=0, z=1):
+    return Counts(fixable=x, fixed=y, rebuild_clearable=r, not_actionable=z, z_breakdown={"jmeter-gatling": z},
+                  provisional=False)
+
+
+def verdict(v="landed"):
+    return FixVerdict(group="g", recipe=Recipe.REQUIREMENTS_PIN, package="urllib3", old_version="2.8.0",
+                      target_version="2.9.0", cves=["CVE-1"], verdict=v, reason="gone")
+
+
+def passed_gate():
+    return GateResult(outcome="passed", fixes=[verdict()], reason="all landed", aggregate="baseline 3 -> branch 2")
+
+
+def failed_gate():
+    return GateResult(outcome="failed", fixes=[verdict("not-landed")], reason="urllib3 2.8.0 still installed",
+                      new_cves=[NewCve(cve="CVE-9", package="urllib3", version="2.9.0", paths=["/p"],
+                                       cause="the bump", verdict="gate-failing")])
+
+
+def deps_for(repo=None, allow=(), llm=None, http=None):
+    deps = make_deps(run=Shell(), allow=allow, llm=llm, http=http or FakeHttp())
+    if repo is not None:
+        deps.repo_root = repo
+    return deps
+
+
+# ---------------------------------------------------------------------------------- the lesson
+
+def lesson_answer(**kw):
+    base = {"decision": "lesson", "summary": "urllib3 needs the bzt copy too", "heading": "## Python",
+            "new_text": "### urllib3 has two copies\nBump both.", "why": "it repeats"}
+    return {**base, **kw}
+
+
+def test_no_lesson_step_without_a_failed_fix():
+    out = deliver.write_lesson(RunState(gate=passed_gate()), deps_for(llm=FakeLLM()))
+    assert "lesson" not in out
+
+
+def test_a_failed_fix_records_a_valid_lesson():
+    llm = FakeLLM({"write_lesson": lesson_answer()})
+    out = deliver.write_lesson(RunState(gate=failed_gate()), deps_for(llm=llm))
+    assert out["lesson"].kind == "lesson" and out["lesson"].heading == "## Python"
+    assert "still installed" in llm.calls[0][1][1][1]          # the failure facts reach the model as data
+
+
+def test_a_process_problem_is_never_a_notes_entry():
+    llm = FakeLLM({"write_lesson": lesson_answer(decision="process", summary="the gate checks the wrong path")})
+    out = deliver.write_lesson(RunState(unit_test_reject=True), deps_for(llm=llm))
+    assert out["lesson"].kind == "process" and out["lesson"].heading == ""
+
+
+@pytest.mark.parametrize("bad, why", [
+    ({"new_text": "### x\nfixed in 0123456789abcdef"}, "commit SHA"),
+    ({"new_text": "### x\nas of scan 400 still open"}, "status"),
+    ({"new_text": ""}, "empty"),
+    ({"old_text": "this text is not in the file"}, "exactly once"),
+])
+def test_an_entry_that_breaks_the_file_rules_is_not_recorded(bad, why):
+    out = deliver.write_lesson(RunState(gate=failed_gate()), deps_for(llm=FakeLLM({"write_lesson": lesson_answer(**bad)})))
+    assert "lesson" not in out and why in out["caveats"][0]
+
+
+def test_a_failing_lesson_model_is_a_caveat_not_a_stop():
+    out = deliver.write_lesson(RunState(gate=failed_gate()), deps_for(llm=FakeLLM({"write_lesson": RuntimeError("x")})))
+    assert "lesson" not in out and "stop_reason" not in out and out["caveats"]
+
+
+def test_apply_lesson_appends_inside_its_section_or_replaces():
+    appended = deliver.apply_lesson(LESSONS_TEXT, Lesson(kind="lesson", summary="s", heading="## Python",
+                                                         new_text="### New\nnew rule"))
+    assert appended.index("### New") < appended.index("---") and appended.index("old rule") < appended.index("### New")
+    new_section = deliver.apply_lesson(LESSONS_TEXT, Lesson(kind="lesson", summary="s", heading="Ruby", new_text="### R"))
+    assert new_section.rstrip().endswith("## Ruby\n\n### R")
+    replaced = deliver.apply_lesson(LESSONS_TEXT, Lesson(kind="lesson", summary="s", old_text="### Old entry\nold rule\n",
+                                                         new_text="### Old entry\nnew rule"))
+    assert "old rule" not in replaced and replaced.count("### Old entry") == 1
+
+
+def test_the_real_lessons_file_has_the_sections_the_prompt_refers_to():
+    assert "\n## " in LESSONS.read_text()
+
+
+# ---------------------------------------------------------------------------------- the decision
+
+def decide(state):
+    return deliver.decide_delivery(state, deps_for())
+
+
+@pytest.mark.parametrize("state, kind", [
+    (RunState(gate=passed_gate(), counts=counts()), PrKind.FIX),
+    (RunState(gate=GateResult(outcome="runtime-patch-only"), counts=counts()), None),
+    (RunState(gate=failed_gate(), counts=counts()), None),
+    (RunState(gate=failed_gate(), counts=counts(),
+              lesson=Lesson(kind="lesson", summary="s", new_text="t")), PrKind.NOTES_ONLY),
+    (RunState(gate=failed_gate(), counts=counts(),
+              lesson=Lesson(kind="process", summary="s")), None),
+    (RunState(counts=counts(r=0)), None),
+    (RunState(stop_reason="jenkins down", counts=counts(r=0)), None),
+    (RunState(stop_reason="branch build inconclusive", counts=counts(r=2)), PrKind.R_ONLY),
+    (RunState(gate=GateResult(outcome="runtime-patch-only"), no_pr_note="ruby", counts=counts(r=1)), PrKind.R_ONLY),
+    (RunState(no_pr_note="the scan hung", counts=counts(r=1)), PrKind.R_ONLY),
+])
+def test_delivery_decision(state, kind):
+    assert decide(state)["delivery"] is kind
+
+
+def test_rebuild_clearable_findings_get_an_r_only_pr_with_advice_never_a_trigger(monkeypatch):
+    calls = []
+    monkeypatch.setattr(deliver.gitops, "git", lambda run, cwd, *a, **k: calls.append(a) or "v1.16.40\n")
+    for state in (RunState(counts=counts(r=3)), RunState(gate=failed_gate(), counts=counts(r=3))):
+        out = decide(state)
+        assert out["delivery"] is PrKind.R_ONLY
+        assert "never triggers" in out["republish_note"] and "v1.16.40" in out["republish_note"]
+    assert all(a[0] in ("fetch", "tag") for a in calls)
+
+
+def test_no_republish_advice_without_a_pr():
+    out = decide(RunState(gate=passed_gate(), counts=counts(r=0)))
+    assert out["republish_note"] == ""
+
+
+def test_high_severity_rebuild_clearable_findings_suggest_an_earlier_republish(monkeypatch):
+    monkeypatch.setattr(deliver.gitops, "git", lambda *a, **k: "")
+    out = decide(RunState(counts=counts(r=1), findings=[finding("CVE-5", label=Label.REBUILD_CLEARABLE, sev="critical")]))
+    assert "include critical severity" in out["republish_note"]
+
+
+def test_lesson_headings_match_the_file_loosely_and_summaries_are_one_line():
+    llm = FakeLLM({"write_lesson": lesson_answer(heading="ruby gems", summary="a\nvery " + "long " * 30)})
+    out = deliver.write_lesson(RunState(gate=failed_gate()), deps_for(llm=llm))
+    assert out["lesson"].heading == "## Ruby gems (`/usr/local/rbenv/`)"
+    assert "\n" not in out["lesson"].summary and len(out["lesson"].summary) <= 70
+
+
+def test_a_failed_fix_without_a_pr_still_says_why():
+    out = decide(RunState(gate=failed_gate(), counts=counts()))
+    assert out["no_pr_note"] and "no durable lesson" in out["no_pr_note"]
+
+
+# ---------------------------------------------------------------------------------- branch, commit, push, PR
+
+def deliver_steps(state, deps):
+    for step in (deliver.prepare_delivery, deliver.commit_delivery, deliver.push_delivery):
+        out = step(state, deps)
+        state = state.model_copy(update=out)
+        if state.delivery_error:
+            break
+    return state
+
+
+def test_r_only_without_a_lesson_is_an_empty_republish_commit_on_a_fix_branch(repo):
+    deps = deps_for(repo, allow=["git_push", "pull_request"])
+    state = deliver_steps(RunState(delivery=PrKind.R_ONLY, counts=counts(r=2)), deps)
+    assert state.delivery_branch == "CVE-fixes_2026-12-04" and not state.delivery_error
+    log = git(repo, "log", "-1", "--format=%s%n%b", f"origin/{state.delivery_branch}")
+    assert log.strip() == deliver.REPUBLISH_COMMIT                     # no counts in the message
+    assert git(repo, "diff", "--stat", f"origin/master..origin/{state.delivery_branch}") == ""
+
+
+def test_notes_only_commits_the_lesson_on_a_notes_branch(repo):
+    lesson = Lesson(kind="lesson", summary="bump both urllib3 copies", heading="## Python", new_text="### Two copies\nBoth.")
+    deps = deps_for(repo, allow=["git_push", "pull_request"])
+    state = deliver_steps(RunState(delivery=PrKind.NOTES_ONLY, lesson=lesson, counts=counts()), deps)
+    assert state.delivery_branch == "CVE-notes_2026-12-04" and state.lesson.applied
+    shown = git(repo, "show", f"origin/{state.delivery_branch}:{deliver.LESSONS_REL}")
+    assert "### Two copies" in shown and shown.index("### Two copies") < shown.index("---")
+    assert git(repo, "diff", "--name-only", f"origin/master..origin/{state.delivery_branch}").split() == \
+        [deliver.LESSONS_REL]
+
+
+def test_comparison_delivery_branches_take_the_graph_prefix(repo):
+    lesson = Lesson(kind="lesson", summary="s", heading="## Python", new_text="### x\ny")
+    for kind, lesson_, name in ((PrKind.R_ONLY, None, "CVE-fixes-graph_2026-12-04"),
+                                (PrKind.NOTES_ONLY, lesson, "CVE-notes-graph_2026-12-04")):
+        state = RunState(delivery=kind, lesson=lesson_, counts=counts(r=1), compare=True)
+        out = deliver.prepare_delivery(state, deps_for(repo, allow=["git_push", "pull_request"]))
+        assert out["delivery_branch"] == name
+
+
+def test_a_replacement_missing_on_the_base_stops_the_delivery_only(repo):
+    lesson = Lesson(kind="lesson", summary="s", old_text="not on master", new_text="x")
+    state = deliver_steps(RunState(delivery=PrKind.NOTES_ONLY, lesson=lesson, counts=counts()),
+                          deps_for(repo, allow=["git_push", "pull_request"]))
+    assert "exactly once" in state.delivery_error and not state.stop_reason
+
+
+def test_a_dry_run_previews_the_pr_and_leaves_no_branch(repo):
+    deps = deps_for(repo, allow=["pull_request"])
+    state = RunState(delivery=PrKind.R_ONLY, counts=counts(r=1))
+    out = deliver.prepare_delivery(state, deps)
+    assert "blocked git_push" in out["delivery_error"] and "delivery_branch" not in out
+    assert any("title: Republish to clear rebuild-clearable CVEs" in line for line in out["log"])
+    assert "CVE-fixes" not in git(repo, "branch", "--list")
+
+
+def test_the_push_is_guarded_on_its_own(repo):
+    from prisma_graph.guard import DryRunBlocked, WriteGuard
+    deps = deps_for(repo, allow=["git_push", "pull_request"])
+    state = RunState(delivery=PrKind.R_ONLY, counts=counts(r=1))
+    for step in (deliver.prepare_delivery, deliver.commit_delivery):
+        state = state.model_copy(update=step(state, deps))
+    deps.guard = WriteGuard(dry_run=True, allow=["pull_request"])
+    with pytest.raises(DryRunBlocked):
+        deliver.push_delivery(state, deps)
+    assert state.delivery_branch not in git(repo, "ls-remote", "origin")
+
+
+def test_r_only_with_a_lesson_commits_the_lesson_not_an_empty_commit(repo):
+    lesson = Lesson(kind="lesson", summary="bump both copies", heading="## Python", new_text="### Two\nBoth.")
+    state = deliver_steps(RunState(delivery=PrKind.R_ONLY, lesson=lesson, counts=counts(r=1)),
+                          deps_for(repo, allow=["git_push", "pull_request"]))
+    assert git(repo, "diff", "--name-only", f"origin/master..origin/{state.delivery_branch}").split() == \
+        [deliver.LESSONS_REL]
+
+
+def test_without_the_lessons_file_on_the_base_the_lesson_is_not_delivered(tmp_path):
+    repo = git_repo(tmp_path, {"Dockerfile": "FROM x\n"})
+    lesson = Lesson(kind="lesson", summary="s", heading="## Python", new_text="### x\ny")
+    deps = deps_for(repo, allow=["git_push", "pull_request"])
+    notes = deliver_steps(RunState(delivery=PrKind.NOTES_ONLY, lesson=lesson, counts=counts()), deps)
+    assert "not on origin/master yet" in notes.delivery_error
+    r_only = deliver_steps(RunState(delivery=PrKind.R_ONLY, lesson=lesson, counts=counts(r=1)), deps)
+    assert not r_only.delivery_error and "not on origin/master yet" in r_only.caveats[0]
+    assert git(repo, "log", "-1", "--format=%s", f"origin/{r_only.delivery_branch}").strip() == deliver.REPUBLISH_COMMIT
+
+
+def test_a_fix_pr_reuses_the_pushed_fix_branch(repo):
+    deps = deps_for(repo, allow=["pull_request"])            # no push needed: the fix branch is on origin
+    git(repo, "checkout", "-q", "-b", "CVE-fixes_2026-12-04")
+    git(repo, "push", "-q", "origin", "CVE-fixes_2026-12-04")
+    state = deliver_steps(RunState(delivery=PrKind.FIX, fix_branch="CVE-fixes_2026-12-04", worktree=str(repo),
+                                   pushed=True), deps)
+    assert state.delivery_branch == "CVE-fixes_2026-12-04" and not state.delivery_error
+
+
+def pr_http(existing=None):
+    http = FakeHttp()
+    http.on("GET", PULLS + r"\?state=open&head=Blazemeter(:|%3A)CVE-fixes_2026-12-04",
+            FakeResponse(body=[existing] if existing else []))
+    http.on("POST", PULLS + "$", FakeResponse(status_code=201, body={"number": 77, "html_url": "https://pr/77"}))
+    return http
+
+
+def fix_state(**kw):
+    findings = [finding("CVE-1", fixed=True), finding("CVE-2", label=Label.MAJOR_JUMP, pkg="ruby"),
+                finding("CVE-3", label=Label.JMETER_GATLING, bucket=Bucket.NOT_ACTIONABLE, pkg="tika", sev="critical")]
+    base = dict(delivery=PrKind.FIX, delivery_branch="CVE-fixes_2026-12-04", fix_branch="CVE-fixes_2026-12-04",
+                gate=passed_gate(), counts=counts(x=2, y=1), findings=findings,
+                branch_build=BranchBuild(number=700, result="SUCCESS"),
+                review_note="reviewed by `review_fix` on m (2 turns): 0 comment(s)")
+    return RunState(**{**base, **kw})
+
+
+def test_the_pr_is_guarded_inside_the_client():
+    from prisma_graph.guard import DryRunBlocked
+    http = pr_http()
+    with pytest.raises(DryRunBlocked):
+        deliver.create_pr(fix_state(), deps_for(http=http))
+    assert not http.posted()
+
+
+def test_an_open_pr_for_the_branch_is_reused():
+    http = pr_http(existing={"number": 5, "html_url": "https://pr/5"})
+    out = deliver.create_pr(fix_state(), deps_for(http=http))
+    assert out["pr_number"] == 5 and out["pr_kind"] is PrKind.FIX and not http.posted()
+
+
+LABELS = r"api\.github\.com/repos/Blazemeter/taurus/issues/77/labels$"
+
+
+def compare_http(label=None, pr=None):
+    http = pr_http()
+    if pr is not None:
+        http.routes = [r for r in http.routes if r[0] != "POST"]
+        http.on("POST", PULLS + "$", pr)
+    http.on("POST", LABELS, label or FakeResponse(body=[{"name": "DO NOT MERGE"}]))
+    return http
+
+
+def test_a_comparison_pr_is_a_labelled_draft_with_its_own_title():
+    http = compare_http()
+    out = deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+    sent = http.kwargs[http.calls.index(("POST", "https://api.github.com/repos/Blazemeter/taurus/pulls"))]["json"]
+    assert sent["draft"] is True and sent["title"] == "[graph] CVE fixes - 2026-12-04"
+    assert sent["body"].startswith("Comparison run of the prisma_graph pipeline")
+    assert http.kwargs[-1]["json"] == {"labels": ["DO NOT MERGE"]}
+    assert out["pr_number"] == 77 and "caveats" not in out
+
+
+def test_a_normal_pr_is_not_a_draft_and_gets_no_label():
+    http = compare_http()
+    deliver.create_pr(fix_state(), deps_for(allow=["pull_request"], http=http))
+    assert "draft" not in http.kwargs[-1]["json"] and len(http.posted()) == 1
+
+
+def test_a_label_github_refuses_leaves_the_draft_pr_and_a_caveat():
+    http = compare_http(label=FakeResponse(403))
+    out = deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+    assert out["pr_number"] == 77
+    assert out["caveats"] == ["the DO NOT MERGE label could not be added to PR #77: HttpError: HTTP 403 on POST "
+                              "https://api.github.com/repos/Blazemeter/taurus/issues/77/labels"]
+
+
+def test_a_reused_pr_in_a_comparison_run_is_labelled_and_a_non_draft_is_reported():
+    for draft, caveats in ((True, None), (False, ["PR #77 for CVE-fixes_2026-12-04 already existed and is not a "
+                                                  "draft: it was reused as it is, not recreated"])):
+        http = compare_http()
+        http.routes = [r for r in http.routes if r[0] != "GET"]
+        http.on("GET", PULLS, FakeResponse(body=[{"number": 77, "html_url": "https://pr/77", "draft": draft}]))
+        out = deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+        assert out["pr_number"] == 77 and out.get("caveats") == caveats
+        assert http.posted() == ["https://api.github.com/repos/Blazemeter/taurus/issues/77/labels"]
+
+
+def test_a_comparison_dry_run_preview_says_draft_and_label():
+    out = deliver.prepare_delivery(fix_state(compare=True), deps_for())
+    assert out["log"][0] == "prepare_delivery: dry-run PR preview - title: [graph] CVE fixes - 2026-12-04 (draft, label DO NOT MERGE)"
+
+
+def test_a_draft_github_refuses_falls_back_to_a_normal_labelled_pr():
+    http = compare_http(pr=[FakeResponse(422), FakeResponse(status_code=201, body={"number": 77, "html_url": "https://pr/77"})])
+    out = deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+    pulls = [k["json"] for (m, u), k in zip(http.calls, http.kwargs) if m == "POST" and u.endswith("/pulls")]
+    assert pulls[0]["draft"] is True and "draft" not in pulls[1]
+    assert pulls[0]["title"] == "[graph] CVE fixes - 2026-12-04"
+    assert pulls[1]["title"] == "DO NOT MERGE - [graph] CVE fixes - 2026-12-04"
+    assert out["pr_number"] == 77 and out["caveats"][0].startswith("the draft PR could not be created (HttpError: HTTP 422")
+    assert http.kwargs[-1]["json"] == {"labels": ["DO NOT MERGE"]}
+
+
+def test_when_the_draft_and_the_normal_pr_both_fail_both_reasons_are_reported():
+    http = compare_http(pr=FakeResponse(422))
+    with pytest.raises(RuntimeError, match=r"draft PR: HttpError: HTTP 422 .*; normal PR: HttpError: HTTP 422"):
+        deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+    assert len(http.posted()) == 2
+
+
+def test_a_normal_run_pr_failure_is_not_retried():
+    from prisma_graph.clients import HttpError
+    http = pr_http()
+    http.routes = [r for r in http.routes if r[0] != "POST"]
+    http.on("POST", PULLS + "$", FakeResponse(422))
+    with pytest.raises(HttpError):
+        deliver.create_pr(fix_state(), deps_for(allow=["pull_request"], http=http))
+    assert len(http.posted()) == 1
+
+
+def test_the_fix_pr_body_is_short_ascii_and_in_words():
+    http = pr_http()
+    out = deliver.create_pr(fix_state(), deps_for(allow=["pull_request"], http=http))
+    assert out["pr_number"] == 77
+    sent = http.kwargs[-1]["json"]
+    title, body = sent["title"], sent["body"]
+    assert title == "CVE fixes - 2026-12-04" and sent["base"] == "master" and sent["head"] == "CVE-fixes_2026-12-04"
+    body.encode("ascii")
+    assert body.startswith("3 CVEs in the scan. Fixable now: 1 -> 1 gone in the branch scan (build #700): "
+                           "1 by this run's fix.")
+    assert "| CVE-1 | high | urllib3 | 2.8.0 | 2.9.0 | this PR - gone in branch build #700 |" in body
+    assert "Not fixable now: 2" in body
+    assert "| Only a new major version has the fix, and it would break taurus or a tool | 1 |" in body
+    assert "| JMeter / Gatling bundled jars (out of scope) | 1 |" in body
+    assert "fixable" not in body.split("Not fixable now")[1].replace("Not fixable", "")
+    assert not any(f" {letter} " in body for letter in ("X", "Y", "R", "Z"))
+    assert len(body.splitlines()) < 30
+
+
+def test_r_only_and_notes_only_bodies_never_claim_verification():
+    deps = deps_for()
+    r_state = RunState(delivery=PrKind.R_ONLY, counts=counts(r=1), gate=failed_gate(), fix_branch="CVE-fixes_2026-12-03",
+                       findings=[finding("CVE-5", label=Label.REBUILD_CLEARABLE, pkg="openssl", detail="published 12-03")])
+    title, body = deliver.pr_text(r_state, deps)
+    assert title.startswith("Republish to clear rebuild-clearable CVEs")
+    assert "CVE-5 openssl 1.0: published 12-03" in body and "no branch-build verification" in body
+    assert "CVE-fixes_2026-12-03` stays pushed and unmerged" in body
+    lesson = Lesson(kind="lesson", summary="bump both copies → always", new_text="x")
+    title, body = deliver.pr_text(RunState(delivery=PrKind.NOTES_ONLY, counts=counts(), lesson=lesson,
+                                           gate=failed_gate()), deps)
+    assert title == "CVE scan notes - 2026-12-04: bump both copies -> always"
+    assert "fixes nothing and clears nothing" in body and "Verified" not in body
+
+
+def test_a_unit_test_rejection_leads_the_body_with_its_reason():
+    lesson = Lesson(kind="lesson", summary="s", new_text="x")
+    state = RunState(delivery=PrKind.NOTES_ONLY, counts=counts(), lesson=lesson, unit_test_reject=True,
+                     stop_reason="unit tests failed: test_x (see https://jenkins.internal/job/1)")
+    _, body = deliver.pr_text(state, deps_for())
+    first = body.splitlines()[0]
+    assert first.startswith("A fix was attempted and the unit tests rejected it: unit tests failed: test_x")
+    assert "https://" not in body and "stays pushed" not in body
+
+
+def test_the_review_line_counts_only_applied_changes():
+    from prisma_graph.state import ReviewComment
+    review = [ReviewComment(id="1", file="f", severity="minor", issue="i", decision="change", outcome="applied (ok)"),
+              ReviewComment(id="2", file="f", severity="minor", issue="i", decision="change", outcome="reverted: red")]
+    _, body = deliver.pr_text(fix_state(review=review), deps_for())
+    assert "Review: independent review step on m: 2 comment(s), 1 applied." in body      # the model that reviewed
+
+
+# ---------------------------------------------------------------------------------- the graph and the report
+
+def test_the_graph_delivers_an_r_only_pr_end_to_end(repo, monkeypatch):
+    from prisma_graph import graph
+    from prisma_graph.tests.helpers import run_graph
+    http = FakeHttp()
+    http.on("GET", PULLS + r"\?state=open", FakeResponse(body=[]))
+    http.on("POST", PULLS + "$", FakeResponse(status_code=201, body={"number": 78, "html_url": "https://pr/78"}))
+    deps = deps_for(repo, allow=["git_push", "pull_request"], http=http)
+    for name in list(graph.NODES):
+        if name not in graph.DELIVERY and name != "report":
+            monkeypatch.setitem(graph.NODES, name, lambda state, deps: {})
+    monkeypatch.setitem(graph.NODES, "recount", lambda state, deps: {"counts": counts(r=1), "findings": [
+        finding("CVE-5", label=Label.REBUILD_CLEARABLE, pkg="openssl", detail="published after the build")]})
+    state, _ = run_graph(deps)
+    assert state.pr_number == 78 and state.pr_kind is PrKind.R_ONLY and not state.delivery_error
+    assert http.kwargs[-1]["json"]["head"] == "CVE-fixes_2026-12-04"
+    assert f"refs/heads/CVE-fixes_2026-12-04" in git(repo, "ls-remote", "origin")
+    assert any("PR #78 r-only https://pr/78" in line for line in state.log)
+
+
+def test_delivery_errors_go_to_the_report_and_keep_the_run_stop_reason(monkeypatch):
+    from prisma_graph.tests.helpers import run_graph
+    deps = deps_for(llm=FakeLLM({"write_lesson": RuntimeError("down")}), allow=["git_push", "pull_request"])
+    monkeypatch.setattr(deliver.gitops, "git", lambda *a, **k: "")
+    monkeypatch.setattr(deliver.gitops, "next_branch_name", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no git")))
+    from prisma_graph import graph
+    calls = []
+    for name in list(graph.NODES):
+        if name not in graph.DELIVERY and name != "report":
+            monkeypatch.setitem(graph.NODES, name, lambda state, deps, _n=name: calls.append(_n) or {})
+    # the failure arrives at recount, the way a failed gate reaches it
+    monkeypatch.setitem(graph.NODES, "recount", lambda state, deps: {
+        "gate": failed_gate(), "counts": counts(r=2), "stop_reason": "the decision gate failed"})
+    state, _ = run_graph(deps)
+    assert state.delivery is PrKind.R_ONLY and "no git" in state.delivery_error
+    assert state.stop_reason == "the decision gate failed"
+    assert any("R-only PR not opened" in line or "r-only PR not opened" in line for line in state.log)
+
+
+def test_report_lists_out_of_scope_manual_and_summary():
+    findings = [finding("CVE-3", label=Label.JMETER_GATLING, bucket=Bucket.NOT_ACTIONABLE, pkg="tika", sev="critical"),
+                finding("CVE-4", label=Label.DOTNET_NO_SERVICING, bucket=Bucket.NOT_ACTIONABLE, pkg="Pkcs"),
+                finding("CVE-6", bucket=Bucket.NOT_ACTIONABLE, label=Label.NO_RELEASED_PATCH, pkg="dpkg",
+                        note="suppression candidate: not vulnerable")]
+    state = fix_state(findings=findings + fix_state().findings[:2], pr_number=77, pr_url="https://pr/77",
+                      slack_note="posted to C1")
+    lines = report.report(state, deps_for())["log"]
+    text = "\n".join(lines)
+    assert "JMETER / GATLING - NOT FIXED" in text and "1 critical" in text
+    assert "MANUAL INTERVENTION REQUIRED" in text and "CVE-4" in text and "CVE-6" in text
+    assert "PR #77 fix https://pr/77" in text and "Jira: not part of the graph yet" in text
+    assert "Slack: posted to C1" in text
+    assert "CVE-1: urllib3 2.8.0 -> 2.9.0" in text
+    assert "Not fixable now - a fix exists but is blocked (1 CVEs):" in text
+    assert "ruby (1 CVE, major-jump): Only a new major version has the fix" in text
+    assert "Not fixable in this repo: 1 (monitor only); criticals this run: 1 (jmeter-gatling)" in text
+    assert "report: 3 CVEs in the scan. Fixable now: 1 -> 1" in text

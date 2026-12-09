@@ -1,0 +1,76 @@
+# prisma_graph configuration. No secrets here: credentials come from the environment.
+#
+# Models are written "provider:model" and resolved through LangChain's
+# init_chat_model, so switching vendor (or to an open model) is a config change.
+# A node entry can be a plain string or a mapping with extra keyword arguments,
+# e.g. an OpenAI-compatible endpoint:
+#
+#   nodes:
+#     classify_ambiguous:
+#       model: openai:qwen3-235b
+#       base_url: http://localhost:8000/v1
+#       api_key_env: LOCAL_LLM_API_KEY   # name of the env var holding the key
+#
+# For a more independent review, give `review_fix` a different model than `plan_fixes`.
+#
+# Nodes not listed use default_model. No temperature is sent unless set: some models reject
+# it (claude-opus-5-5 returns 400 "`temperature` is deprecated for this model"). Set a global
+# `temperature:` or a node's own for models that accept it.
+default_model: anthropic:claude-opus-5-5
+nodes: {}
+
+jenkins:
+  url: https://blazect-jenkins.blazemeter.com
+  scan_job: prisma-cloud-ondemand-scan
+  branch_builder_job: taurus-branch-builder
+  master_job: taurus-community-master
+
+github:
+  repo: Blazemeter/taurus
+  notes_prefix: CVE-notes
+
+image:
+  repository: blazemeter/taurus
+  tag: unstable
+
+polling:
+  queue_interval_s: 10
+  scan_interval_s: 20
+  scan_hung_after_s: 900
+  queue_timeout_s: 1800
+
+baseline:
+  max_age_hours: 24
+
+evidence:
+  # tool dir in the image -> what `bzt -install-tools` installs there (bzt/modules/javascript.py)
+  npm_tool_dirs:
+    /root/.bzt/newman: [newman]
+    /root/.bzt/selenium-taurus/mocha: [mocha@11.7.5, selenium-webdriver@4.23.0]
+  npm_simulation_timeout_s: 300
+  ubuntu_feed_workers: 4
+  ubuntu_feed_budget_s: 600
+
+fixes:
+  branch_prefix: CVE-fixes
+  base: origin/master
+  # run in the fix worktree with the python that has taurus's requirements installed
+  test_command: [python3, -m, nose2, -s, tests/unit]
+  coverage_command: [python3, -m, coverage, run, --source=bzt, -m, nose2, -s, tests/unit]
+  coverage_report: [python3, -m, coverage, report, --precision=2]   # codecov fails on any drop: compare to 0.01%
+  test_timeout_s: 3600
+  edit_agent_max_turns: 25
+  diff_budget_lines: 400
+  review_diff_budget_lines: 60
+
+verify:
+  # SKILL.md step 14: integration on, internal GCR push (needed for the scan), never public
+  build_params:
+    run_integration: "true"
+    push_docker: "true"
+    public_docker: "false"
+    publish_internal_python: "false"
+    PERFORM_PRISMA_SCAN: "true"
+  image_repo: us.gcr.io/verdant-bulwark-278/taurus
+  build_poll_s: 30
+  build_timeout_s: 5400

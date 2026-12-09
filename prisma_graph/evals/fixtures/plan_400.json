@@ -1,0 +1,462 @@
+[
+ {
+  "cve_id": "CVE-2026-73231",
+  "severity": "high",
+  "cvss": 7.8,
+  "package": "@faker-js/faker",
+  "version": "5.5.3",
+  "fix_status": "fixed in 10.5.0",
+  "path": "/root/.bzt/newman/node_modules/@faker-js/faker",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "49",
+   "Risk Factors": "Attack complexity: low,DoS - High,Has fix,High severity,Recent vulnerability,Remote execution",
+   "Published": "02-Sep-2026 14:20:14 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "npm-override-newman",
+   "fixed_versions": [
+    "10.5.0"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [
+    {
+     "kind": "r-gate",
+     "verdict": "needs-fix",
+     "detail": "a rebuild today still resolves @faker-js/faker 5.5.3 (fixed in 10.5.0): no unpinned line picks the fix up",
+     "sources": [
+      "npm install --package-lock-only newman (today) -> node_modules/@faker-js/faker"
+     ]
+    }
+   ],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2026-85063",
+  "severity": "medium",
+  "cvss": 6.9,
+  "package": "csv-parse",
+  "version": "4.16.3",
+  "fix_status": "fixed in 7.0.2",
+  "path": "/root/.bzt/newman/node_modules/csv-parse",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "49",
+   "Risk Factors": "Attack complexity: low,Attack vector: network,DoS - Low,Has fix,Medium severity,Recent vulnerability",
+   "Published": "03-Sep-2026 21:17:23 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "npm-override-newman",
+   "fixed_versions": [
+    "7.0.2"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [
+    {
+     "kind": "r-gate",
+     "verdict": "needs-fix",
+     "detail": "a rebuild today still resolves csv-parse 4.16.3 (fixed in 7.0.2): no unpinned line picks the fix up",
+     "sources": [
+      "npm install --package-lock-only newman (today) -> node_modules/csv-parse"
+     ]
+    }
+   ],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2026-118764",
+  "severity": "medium",
+  "cvss": 6.9,
+  "package": "minimatch",
+  "version": "9.0.9",
+  "fix_status": "fixed in 11.0.1",
+  "path": "/root/.bzt/selenium-taurus/mocha/node_modules/minimatch",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "49",
+   "Risk Factors": "Attack complexity: low,Attack vector: network,DoS - Low,Has fix,Medium severity,Recent vulnerability",
+   "Published": "29-Oct-2026 17:18:07 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "npm-override-mocha",
+   "fixed_versions": [
+    "11.0.1"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [
+    {
+     "kind": "r-gate",
+     "verdict": "needs-fix",
+     "detail": "a rebuild today still resolves minimatch 9.0.9 (fixed in 11.0.1): no unpinned line picks the fix up",
+     "sources": [
+      "npm install --package-lock-only mocha@11.7.5 selenium-webdriver@4.23.0 (today) -> node_modules/minimatch"
+     ]
+    }
+   ],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2026-140006",
+  "severity": "medium",
+  "cvss": 5.4,
+  "package": "minimatch",
+  "version": "9.0.9",
+  "fix_status": "fixed in 11.0.8",
+  "path": "/root/.bzt/selenium-taurus/mocha/node_modules/minimatch",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "49",
+   "Risk Factors": "Attack complexity: low,Attack vector: network,Has fix,Medium severity,Recent vulnerability",
+   "Published": "30-Nov-2026 22:17:30 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "npm-override-mocha",
+   "fixed_versions": [
+    "11.0.8"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [
+    {
+     "kind": "r-gate",
+     "verdict": "needs-fix",
+     "detail": "a rebuild today still resolves minimatch 9.0.9 (fixed in 11.0.8): no unpinned line picks the fix up",
+     "sources": [
+      "npm install --package-lock-only mocha@11.7.5 selenium-webdriver@4.23.0 (today) -> node_modules/minimatch"
+     ]
+    }
+   ],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2026-144291",
+  "severity": "medium",
+  "cvss": 6.3,
+  "package": "glob",
+  "version": "10.5.0",
+  "fix_status": "fixed in 14.0.6",
+  "path": "/root/.bzt/selenium-taurus/mocha/node_modules/glob",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "49",
+   "Risk Factors": "Attack vector: network,Has fix,Medium severity,Recent vulnerability",
+   "Published": "03-Dec-2026 17:18:11 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "npm-override-mocha",
+   "fixed_versions": [
+    "14.0.6"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [
+    {
+     "kind": "r-gate",
+     "verdict": "needs-fix",
+     "detail": "a rebuild today still resolves glob 10.5.0 (fixed in 14.0.6): no unpinned line picks the fix up",
+     "sources": [
+      "npm install --package-lock-only mocha@11.7.5 selenium-webdriver@4.23.0 (today) -> node_modules/glob"
+     ]
+    }
+   ],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2026-118773",
+  "severity": "medium",
+  "cvss": 6.3,
+  "package": "glob",
+  "version": "10.5.0",
+  "fix_status": "fixed in 14.0.2, 13.0.7",
+  "path": "/root/.bzt/selenium-taurus/mocha/node_modules/glob",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "49",
+   "Risk Factors": "Attack complexity: low,Attack vector: network,DoS - Low,Has fix,Medium severity,Recent vulnerability",
+   "Published": "29-Oct-2026 19:17:19 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "npm-override-mocha",
+   "fixed_versions": [
+    "14.0.2",
+    "13.0.7"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [
+    {
+     "kind": "r-gate",
+     "verdict": "needs-fix",
+     "detail": "a rebuild today still resolves glob 10.5.0 (fixed in 14.0.2, 13.0.7): no unpinned line picks the fix up",
+     "sources": [
+      "npm install --package-lock-only mocha@11.7.5 selenium-webdriver@4.23.0 (today) -> node_modules/glob"
+     ]
+    }
+   ],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2022-36313",
+  "severity": "medium",
+  "cvss": 5.5,
+  "package": "file-type",
+  "version": "3.9.0",
+  "fix_status": "fixed in 17.1.3, 16.5.4",
+  "path": "/root/.bzt/newman/node_modules/file-type",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "49",
+   "Risk Factors": "Attack complexity: low,DoS - High,Has fix,Medium severity",
+   "Published": "21-Jul-2022 16:15:09 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "npm-override-newman",
+   "fixed_versions": [
+    "17.1.3",
+    "16.5.4"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [
+    {
+     "kind": "r-gate",
+     "verdict": "needs-fix",
+     "detail": "a rebuild today still resolves file-type 3.9.0 (fixed in 17.1.3, 16.5.4): no unpinned line picks the fix up",
+     "sources": [
+      "npm install --package-lock-only newman (today) -> node_modules/file-type"
+     ]
+    }
+   ],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2026-103022",
+  "severity": "medium",
+  "cvss": 5.3,
+  "package": "urwid",
+  "version": "3.0.5",
+  "fix_status": "fixed in 4.0.7",
+  "path": "/usr/local/lib/python3.12/dist-packages/urwid-3.0.5.dist-info",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "410",
+   "Risk Factors": "Attack complexity: low,Attack vector: network,DoS - Low,Has fix,Medium severity,Recent vulnerability",
+   "Published": "06-Nov-2026 22:17:49 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "python-requirements",
+   "fixed_versions": [
+    "4.0.7"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2026-54696",
+  "severity": "low",
+  "cvss": 3.7,
+  "package": "json",
+  "version": "2.9.1",
+  "fix_status": "fixed in 2.19.9",
+  "path": "/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications/default",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "48",
+   "Risk Factors": "Attack vector: network,DoS - Low,Has fix,Recent vulnerability",
+   "Published": "30-Jun-2026 00:00:00 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "ruby-gem",
+   "fixed_versions": [
+    "2.19.9"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2026-24001",
+  "severity": "low",
+  "cvss": 2.7,
+  "package": "diff",
+  "version": "7.0.0",
+  "fix_status": "fixed in 8.0.3, 5.2.2, 4.0.4,...",
+  "path": "/root/.bzt/selenium-taurus/mocha/node_modules/diff",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "49",
+   "Risk Factors": "Attack complexity: low,Attack vector: network,DoS - High,Has fix",
+   "Published": "22-Jan-2026 03:15:47 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "npm-override-mocha",
+   "fixed_versions": [
+    "8.0.3",
+    "5.2.2",
+    "4.0.4"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [
+    {
+     "kind": "r-gate",
+     "verdict": "needs-fix",
+     "detail": "a rebuild today still resolves diff 7.0.0 (fixed in 8.0.3, 5.2.2, 4.0.4): no unpinned line picks the fix up",
+     "sources": [
+      "npm install --package-lock-only mocha@11.7.5 selenium-webdriver@4.23.0 (today) -> node_modules/diff"
+     ]
+    }
+   ],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "GHSA-xmj3-9gf7-h52w",
+  "severity": "low",
+  "cvss": 1.0,
+  "package": "setuptools",
+  "version": "80.10.2",
+  "fix_status": "fixed in 84.1.0",
+  "path": "/usr/local/lib/python3.12/dist-packages/setuptools-80.10.2.dist-info",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "410",
+   "Risk Factors": "DoS - Low,Has fix,Recent vulnerability",
+   "Published": "23-Oct-2026 21:44:11 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "python-requirements",
+   "fixed_versions": [
+    "84.1.0"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [],
+   "binaries": [],
+   "fixed": false
+  }
+ },
+ {
+  "cve_id": "CVE-2026-59890",
+  "severity": "low",
+  "cvss": 0.0,
+  "package": "setuptools",
+  "version": "80.10.2",
+  "fix_status": "fixed in 83.0.0",
+  "path": "/usr/local/lib/python3.12/dist-packages/setuptools-80.10.2.dist-info",
+  "raw": {
+   "Repository": "blazemeter/taurus",
+   "Tag": "unstable",
+   "Image ID": "sha256:57bf3cdabc1b3bbee34c75526bed119ae83bcc4d266785449f79793d112835bd",
+   "Distro": "Ubuntu 24.04.5 LTS",
+   "Vulnerability ID": "410",
+   "Risk Factors": "Attack complexity: low,Has fix,Recent vulnerability",
+   "Published": "08-Jul-2026 17:17:27 UTC"
+  },
+  "classification": {
+   "bucket": "X",
+   "category": "3",
+   "label": null,
+   "fix_type": "python-requirements",
+   "fixed_versions": [
+    "83.0.0"
+   ],
+   "pending": [],
+   "note": "",
+   "evidence": [],
+   "binaries": [],
+   "fixed": false
+  }
+ }
+]

@@ -1,0 +1,93 @@
+"""The reader-facing numbers: fixable now vs not fixable now, and only what a branch scan shows gone."""
+from prisma_graph.outcomes import fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
+from prisma_graph.state import BranchBuild, Bucket, Classification, Counts, Finding, GateResult, Label, RunState
+
+
+def row(cve, pkg, label=None, bucket=Bucket.FIXABLE, fixed=False, version="1.0", fixed_versions=("1.1",)):
+    return Finding(cve_id=cve, severity="medium", package=pkg, version=version,
+                   classification=Classification(bucket=bucket, category="3", label=label, fixed=fixed,
+                                                 fixed_versions=list(fixed_versions)))
+
+
+def state(findings, z=None, **kw):
+    x = len({f.cve_id for f in findings if f.classification.bucket is Bucket.FIXABLE})
+    zb = z or {}
+    return RunState(findings=findings, counts=Counts(fixable=x, not_actionable=sum(zb.values()), z_breakdown=zb,
+                                                     provisional=False), **kw)
+
+
+FINDINGS = [
+    row("CVE-1", "libzstd", fixed=True),
+    row("CVE-2", "openjpeg2", Label.REBUILD_CLEARABLE, version="0.5", fixed_versions=("0.6",)),
+    row("CVE-3", "urwid", Label.MAJOR_JUMP),
+    # one CVE on two copies: Mocha's (major jump) and npm's own (waiting upstream): counted once
+    row("CVE-4", "glob", Label.MAJOR_JUMP), row("CVE-4", "glob", Label.UPSTREAM_NOT_BUNDLED),
+    row("CVE-5", "lib", Label.NOT_LANDED),
+]
+Z = {"no-released-patch": 3, "jmeter-gatling": 2, "k6-internal": 1, "dotnet-no-servicing": 1}
+SCANNED = dict(branch_build=BranchBuild(number=604, result="SUCCESS"),
+               gate=GateResult(outcome="passed", aggregate="baseline 12 -> branch 11"))
+
+
+def test_without_a_branch_scan_it_is_an_expectation_and_adds_up():
+    o = outcomes(state(FINDINGS, Z))
+    assert (o.total, o.fixable_now, o.fixed, o.rebuild, o.not_fixed_now, o.not_fixable_total) == (12, 3, 1, 1, 1, 9)
+    assert o.fixable_now + o.not_fixable_total == o.total
+    assert o.headline() == ("12 CVEs in the scan. Fixable now: 3 -> 2 expected gone after merge (1 by this run's fix, "
+                            "1 by the rebuild). 1 fixable now did not land this run.")
+    groups = dict(o.not_fixable)
+    assert groups["Waiting for an upstream release to bundle the fix (npm and similar)"] == 1     # CVE-4, once
+    assert groups["Third-party binaries (k6, distro pip, .NET, JDK)"] == 2
+    assert o.not_fixable[0] == ("No released fix (Ubuntu / upstream)", 3)       # largest first
+    assert [f.package for f in not_landed_rows(state(FINDINGS, Z))] == ["lib"]
+
+
+def test_a_fixed_cve_the_branch_scan_still_flags_is_not_gone():
+    """The real run #604: libzstd and openjpeg2 installed at the fixed versions, Prisma still says 'needed'."""
+    flagged = [row("CVE-1", "libzstd", version="1.1"), row("CVE-2", "openjpeg2", version="0.6")]
+    s = state(FINDINGS, Z, branch_findings=flagged, **SCANNED)
+    o = outcomes(s)
+    assert (o.fixed_flagged, o.rebuild_flagged) == (1, 1)
+    assert o.headline().startswith("12 CVEs in the scan. Fixable now: 3 -> 0 gone in the branch scan (build #604). "
+                                   "2 more installed at the fixed version, but the scanner still flags them")
+    assert fixed_how(s, FINDINGS[0]) == "this PR - branch build #604 installed 1.1, but the scanner still flags it"
+    assert "installed 0.6, but the scanner still flags it" in rebuild_how(s, rebuild_rows(s)[0])
+
+
+def test_an_empty_branch_scan_shows_everything_gone():
+    s = state(FINDINGS, Z, branch_findings=[], **SCANNED)
+    assert outcomes(s).headline().startswith("12 CVEs in the scan. Fixable now: 3 -> 2 gone in the branch scan "
+                                             "(build #604): 1 by this run's fix, 1 by the rebuild.")
+    assert rebuild_how(s, rebuild_rows(s)[0]) == "rebuild - gone in branch build #604"
+
+
+def test_a_build_that_was_never_scanned_is_not_a_scan():
+    for build, gate in ((BranchBuild(number=605, result="FAILURE"), GateResult(outcome="failed", reason="FAILURE")),
+                        (BranchBuild(number=605, result="SUCCESS"), None)):
+        s = state(FINDINGS, Z, branch_build=build, gate=gate)
+        assert "expected gone after merge" in outcomes(s).headline()
+        assert rebuild_how(s, rebuild_rows(s)[0]) == "rebuild - expected; no branch scan to confirm"
+
+
+def test_an_r_only_pr_never_uses_a_scan_of_a_rejected_fix():
+    s = state(FINDINGS, Z, branch_findings=[], **SCANNED)
+    assert "expected gone after merge" in outcomes(s, use_scan=False).headline()
+    assert rebuild_how(s, rebuild_rows(s)[0], use_scan=False) == "rebuild - expected; no branch scan to confirm"
+
+
+def test_a_cve_with_a_rebuild_copy_and_a_blocked_copy_is_not_cleared():
+    findings = [row("CVE-7", "openjpeg2", Label.REBUILD_CLEARABLE), row("CVE-7", "glob", Label.MAJOR_JUMP)]
+    o = outcomes(state(findings))
+    assert (o.fixable_now, o.rebuild) == (0, 0)
+    assert dict(o.not_fixable)["Only a new major version has the fix, and it would break taurus or a tool"] == 1
+
+
+def test_a_still_flagged_row_at_the_old_version_says_still():
+    s = state([row("CVE-2", "openjpeg2", Label.REBUILD_CLEARABLE, version="0.5", fixed_versions=())],
+              branch_findings=[row("CVE-2", "openjpeg2", version="0.5")], **SCANNED)
+    assert rebuild_how(s, rebuild_rows(s)[0]) == "rebuild - still 0.5 in branch build #604"
+
+
+def test_one_cve_is_singular_and_no_counts_no_outcomes():
+    assert outcomes(state([row("CVE-1", "x", fixed=True)])).headline().startswith("1 CVE in the scan.")
+    assert outcomes(RunState()) is None

@@ -1,0 +1,266 @@
+"""End-of-run report. Grows with each phase.
+
+Follows SKILL.md step 5's reporting rule: lead with what taurus can act on
+("fixable detected -> fixed"), never the raw total, which appears only as a
+parenthetical with at least critical/high.
+"""
+from __future__ import annotations
+
+from prisma_graph.classify import table_order
+from prisma_graph.deps import Deps
+from prisma_graph.nodes import prune
+from prisma_graph.outcomes import BLOCKED, blocked_rows, fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
+from prisma_graph.state import Bucket, Label, Pending, PrKind, RunState
+
+PENDING_TEXT = {
+    "r-gate": "rebuild-clearable gate (provenance + build-start date)",
+    "npm-lockfile": "latest npm 11.x lockfile check",
+    "dotnet-servicing": ".NET servicing release check",
+    "ubuntu-feed": "Ubuntu CVE feed re-check",
+    "osv": "OSV fixed-version lookup",
+    "nodejs-upstream": "Node.js upstream release check (NodeSource)",
+}
+
+
+def _fix_type_column(c) -> str:
+    """The step-5 table's Fix Type column."""
+    if c is None:
+        return "-"
+    if c.bucket is Bucket.FIXABLE:
+        if c.label is Label.REBUILD_CLEARABLE:
+            return "rebuild-clearable"
+        waiting = [p.value for p in c.pending if p in (Pending.R_GATE, Pending.NPM_LOCKFILE)]
+        # not "auto-fix" until the rebuild-clearable / npm-lockfile evidence says a code change is needed
+        return f"pending ({', '.join(waiting)})" if waiting else "auto-fix"
+    if c.bucket is Bucket.UNCLASSIFIED:
+        return "unclassified"
+    if c.label is Label.JMETER_GATLING:
+        return "jmeter-gatling (out of scope)"
+    if c.label is Label.DOTNET_NO_SERVICING:
+        return "manual"
+    return "no fix available"
+
+
+def report(state: RunState, deps: Deps) -> dict:
+    if not deps.guard.dry_run:
+        mode = "live run"
+    elif deps.guard.allowed:
+        mode = "dry-run, allowed: " + ", ".join(sorted(a.value for a in deps.guard.allowed))
+    else:
+        mode = "dry-run, all writes blocked"
+    lines = [f"report: {mode}"]
+    if state.stop_reason:
+        lines.append(f"report: stopped early - {state.stop_reason}")
+    if state.no_pr_note:
+        lines.append(f"report: no_pr_note - {state.no_pr_note}")
+    if state.scan:
+        number = f"#{state.scan.build_number}" if state.scan.build_number else "(no build number yet)"
+        lines.append(f"report: baseline scan {number} {state.scan.status.value} ({state.scan.image_url})"
+                     + (" [re-baselined by digest]" if state.rebaselined else ""))
+    lines.append(f"report: freshness {state.freshness.value}"
+                 + ("" if state.findings else ", no findings loaded"))
+    if state.master_build:
+        lines.append(f"report: image built by master #{state.master_build.number}, "
+                     f"started {state.master_build.started_at.isoformat()}")
+
+    c = state.counts
+    if c is not None:
+        o = outcomes(state)
+        lines.append(f"report: {o.headline()}")
+        lines.append(f"report: {o.not_fixable_line()}")
+        lines += [f"report:   {n:4}  {why}" for why, n in o.not_fixable]
+        if c.unclassified:
+            lines.append(f"report: Unclassified (no rule matched, needs review): {c.unclassified}")
+        sev = c.raw_by_severity
+        lines.append(f"report: (raw scan rows, reconciliation only: {c.raw_total} "
+                     f"[crit {sev.get('critical', 0)}, high {sev.get('high', 0)}])")
+        if c.pending:
+            waits = ", ".join(f"{PENDING_TEXT.get(k, k)} {v}" for k, v in c.pending.items())
+            lines.append(f"report: findings waiting on evidence: {waits}")
+
+    if state.fix_commit or state.applied:
+        landed = [a for a in state.applied if a.outcome == "applied"]
+        lines.append(f"report: fixes: {len(landed)} applied, {len(state.applied) - len(landed)} not applied"
+                     + (f"; commit {state.fix_commit[:12]} on {state.fix_branch}" if state.fix_commit else ""))
+    if state.review_note:
+        lines.append(f"report: review: {state.review_note}")
+        for c in state.review:
+            lines.append(f"report:   {c.id} [{c.severity}] {c.file}: {c.decision or '-'}"
+                         + (f" - {c.outcome}" if c.outcome else "") + f" ({c.issue[:100]})")
+    if state.fix_commit:
+        lines.append("report: push: " + ("pushed" if state.pushed else "not pushed"))
+    if state.branch_build and state.branch_build.number:
+        lines.append(f"report: branch build: #{state.branch_build.number} {state.branch_build.result or '-'} "
+                     f"({state.branch_build.image})")
+    if state.gate:
+        g = state.gate
+        lines.append(f"report: decision gate: {g.outcome} - {g.reason}")
+        for v in g.fixes:
+            lines.append(f"report:   {v.verdict}: {v.package} {v.old_version} -> {v.target_version} "
+                         f"({', '.join(v.cves)}): {v.reason}")
+        for verdict, title in (("gate-failing", "NEW CVE"), ("drift", "drift"), ("moved", "moved, reported only")):
+            items = g.new(verdict)
+            for n in items[:10]:
+                lines.append(f"report:   {title}: {n.cve} on {n.package} {n.version} - {n.cause}")
+            if len(items) > 10:
+                lines.append(f"report:   {title}: ... and {len(items) - 10} more")
+        if g.aggregate:
+            lines.append(f"report:   (raw scan, reconciliation only: {g.aggregate})")
+
+    lines += [f"report: {x}" for x in out_of_scope(state.findings)]
+    lines += [f"report: {x}" for x in manual_items(state.findings)]
+    lines += [f"report: {x}" for x in prune.report_lines(state.prune_checks)]
+    lines += [f"report: {x}" for x in summary(state, deps)]
+
+    for caveat in state.caveats:
+        lines.append(f"report: CAVEAT - {caveat}")
+
+    return {"log": lines}
+
+
+SEV_ORDER = ["critical", "high", "medium", "low", "negligible"]
+LIST_CAP = 40
+
+
+def _distinct(findings, pred):
+    """One row per (CVE, package), severity then CVE order."""
+    seen, out = set(), []
+    for f in findings:
+        if f.classification and pred(f.classification) and (f.cve_id, f.package) not in seen:
+            seen.add((f.cve_id, f.package))
+            out.append(f)
+    return sorted(out, key=lambda f: (SEV_ORDER.index(f.severity) if f.severity in SEV_ORDER else 9, f.cve_id))
+
+
+def out_of_scope(findings) -> list:
+    """SKILL.md step 18, first list: JMeter/Gatling, not fixed by policy."""
+    rows = _distinct(findings, lambda c: c.label is Label.JMETER_GATLING)
+    if not rows:
+        return []
+    sev = {}
+    for f in rows:
+        sev[f.severity] = sev.get(f.severity, 0) + 1
+    out = [f"JMETER / GATLING - NOT FIXED (out of scope, awareness only): {len(rows)} findings ("
+           + ", ".join(f"{sev[s]} {s}" for s in SEV_ORDER if s in sev) + ")"]
+    out += [f"  {f.cve_id}; {f.severity}; {f.package} {f.version}; {f.path}" for f in rows[:LIST_CAP]]
+    if len(rows) > LIST_CAP:
+        out.append(f"  ... and {len(rows) - LIST_CAP} more (full list: --table)")
+    return out
+
+
+WHAT_TO_DO = {
+    "dotnet": ("bump the .NET SDK when a servicing release fixes it (re-check each run); otherwise a Prisma "
+               "suppression is preferred when the binary is not vulnerable; a sed on the version string is a "
+               "last resort only"),
+    "suppression": ("the installed binary is not vulnerable: add a Prisma Cloud suppression with the "
+                    "justification; never patch the version string"),
+}
+
+
+def manual_items(findings) -> list:
+    """SKILL.md step 18, manual section: .NET rows no servicing SDK fixes, and the scanner's false
+    positives (suppression candidates). A subset of Z (or of the suppressed rows), never extra."""
+    rows = _distinct(findings, lambda c: c.label is Label.DOTNET_NO_SERVICING or "suppression candidate" in c.note)
+    if not rows:
+        return []
+    out = ["MANUAL INTERVENTION REQUIRED (not in any PR):"]
+    for f in rows[:LIST_CAP]:
+        c = f.classification
+        kind = "dotnet" if c.label is Label.DOTNET_NO_SERVICING else "suppression"
+        why = c.label.value if c.label else "suppression candidate"
+        cvss = "" if f.cvss is None else f"; CVSS {f.cvss:g}"
+        out += [f"  {f.cve_id}; {f.severity}{cvss}; {f.package} {f.version}; {f.path}",
+                f"    why manual: {why}" + (f" - {c.note[:200]}" if c.note else ""),
+                f"    what to do: {WHAT_TO_DO[kind]}"]
+    if len(rows) > LIST_CAP:
+        out.append(f"  ... and {len(rows) - LIST_CAP} more")
+    return out
+
+
+def summary(state: RunState, deps: Deps) -> list:
+    """SKILL.md step 19. Jira is not part of the graph: it says so."""
+    c = state.counts
+    if c is None:
+        return []
+    o = outcomes(state)
+    out = ["SUMMARY", f"  {o.headline()}"]
+    b = state.branch_build
+    if b and b.number:
+        out.append(f"  Branch image scan (taurus-branch-builder #{b.number}): build {b.result or '-'}")
+    elif state.delivery in (PrKind.R_ONLY, PrKind.NOTES_ONLY):
+        out.append("  Branch image scan: none - no code change to verify")
+    lesson = state.lesson
+    out.append("  Lesson recorded: " + (lesson.summary + ("" if lesson.applied else " (not committed)")
+                                        if lesson and lesson.kind == "lesson" else "none this run"))
+    if lesson and lesson.kind == "process":
+        out.append(f"  Code change needed (not a notes entry): {lesson.summary}")
+    pr = (f"PR #{state.pr_number} {state.delivery.value} {state.pr_url}" if state.pr_number
+          else f"no PR ({state.delivery_reason or state.no_pr_note or state.stop_reason or 'not reached'})")
+    if state.delivery and not state.pr_number:
+        pr = f"{state.delivery.value} PR not opened ({state.delivery_error or 'not reached'})"
+    out.append(f"  Jira: not part of the graph yet; {pr}")
+    if state.gate:
+        landed = state.gate.of("landed")
+        if landed:
+            out.append("  Fixed (old version gone from the branch image):")
+            for v in landed:
+                row = next((f for f in state.findings if f.cve_id in v.cves and f.package == v.package), None)
+                out.append(f"    {', '.join(v.cves)}: {v.package} {v.old_version} -> {v.target_version}"
+                           + (f": {fixed_how(state, row)}" if row else ""))
+    rebuilt = rebuild_rows(state)
+    if rebuilt:
+        out.append("  Rebuild-clearable (no code change):")
+        out += [f"    {f.cve_id}: {f.package} {f.version} -> {', '.join(f.classification.fixed_versions) or '-'}: "
+                f"{rebuild_how(state, f)}" for f in rebuilt]
+    missed = not_landed_rows(state)
+    if missed:
+        out.append("  Fixable now but did NOT land:")
+        out += [f"    {f.cve_id}: {f.package} - {f.classification.label.value if f.classification.label else 'unlabelled'}"
+                for f in missed[:LIST_CAP]]
+        if len(missed) > LIST_CAP:
+            out.append(f"    ... and {len(missed) - LIST_CAP} more")
+    blocked = blocked_rows(state)
+    if blocked:
+        # per package: why it is not fixable now, and what would lift it (the plan step's reason)
+        by_pkg = {}
+        for f, label in blocked:
+            by_pkg.setdefault((f.package, label), []).append(f)
+        out.append(f"  Not fixable now - a fix exists but is blocked ({len({f.cve_id for f, _ in blocked})} CVEs):")
+        for (pkg, label), rows in sorted(by_pkg.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+            why = rows[0].classification.note.rsplit("plan: ", 1)[-1] if "plan: " in rows[0].classification.note \
+                else BLOCKED[Label(label)]
+            out.append(f"    {pkg} ({len(rows)} CVE{'s' if len(rows) > 1 else ''}, {label}): {why[:220]}")
+    crit = _distinct(state.findings, lambda cl: cl.bucket is Bucket.NOT_ACTIONABLE)
+    crit = [f for f in crit if f.severity == "critical"]
+    crit_labels = sorted({f.classification.label.value for f in crit if f.classification.label})
+    out.append(f"  Not fixable in this repo: {c.not_actionable} (monitor only); criticals this run: "
+               + (f"{len(crit)} ({', '.join(crit_labels)})" if crit else "none"))
+    out.append(f"  Slack: {state.slack_note or 'not reached'}")
+    if state.republish_note:
+        out.append(f"  Republish: {state.republish_note}")
+    out.append("  Next steps:")
+    if state.delivery is PrKind.FIX and state.pr_number:
+        out.append(f"    1. Review and merge PR #{state.pr_number} (verified by branch build #{b.number})")
+    elif state.delivery is PrKind.R_ONLY and state.pr_number:
+        out.append(f"    1. Merge PR #{state.pr_number}: it republishes unstable, which is expected to clear "
+                   f"the {c.rebuild_clearable} rebuild-clearable findings")
+    elif state.delivery is PrKind.NOTES_ONLY and state.pr_number:
+        out.append(f"    1. Merging PR #{state.pr_number} records the lesson; it fixes nothing and clears nothing")
+    if state.gate and state.gate.outcome == "failed" and state.fix_branch:
+        out.append(f"    -  No fix PR: the fix branch {state.fix_branch} stays pushed and unmerged for a human"
+                   + (" (the PR above carries the lesson and does not supersede it)" if state.pr_number else ""))
+    out.append("    2. After a merge, re-run the scan to confirm the unstable image")
+    if missed or any(f.classification and f.classification.label is Label.DOTNET_NO_SERVICING for f in state.findings):
+        out.append("    3. Address the manual-intervention items and the fixable ones that did not land")
+    return out
+
+
+def render_table(findings) -> list:
+    """SKILL.md step 5's per-finding table, severity then CVSS order. Printed by the CLI
+    (--table) from the final state; kept out of the checkpointed log."""
+    lines = ["CVE ID | Severity | CVSS | Package Version | Fix Status | Fix Type"]
+    for f, cl in table_order((f, f.classification) for f in findings):
+        cvss = "" if f.cvss is None else f"{f.cvss:g}"
+        lines.append(f"{f.cve_id} | {f.severity} | {cvss} | {f.package} {f.version} | "
+                     f"{f.fix_status} | {_fix_type_column(cl)}")
+    return lines
