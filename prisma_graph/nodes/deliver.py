@@ -23,9 +23,10 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel
 
+from prisma_graph import compare
 from prisma_graph.deps import Deps
 from prisma_graph.fixes import gitops
-from prisma_graph.guard import DRY_RUN_PREFIX, Action
+from prisma_graph.guard import DRY_RUN_PREFIX, Action, DryRunBlocked
 from prisma_graph.llm import structured
 from prisma_graph.nodes.evidence import _err
 from prisma_graph.nodes.plan import LESSONS
@@ -243,12 +244,14 @@ def prepare_delivery(state: RunState, deps: Deps) -> dict:
         title, body = pr_text(state, deps)
         names = ", ".join(a.value for a in blocked)
         return {"delivery_error": f"{DRY_RUN_PREFIX}{names}; the {state.delivery.value} PR was not opened",
-                "log": [f"prepare_delivery: dry-run PR preview - title: {title}"]
+                "log": [f"prepare_delivery: dry-run PR preview - title: {title}"
+                        + (f" (draft, label {compare.LABEL})" if state.compare else "")]
                 + [f"prepare_delivery:   | {line}" for line in body.splitlines()]}
     if state.delivery is PrKind.FIX:
         return {"delivery_branch": state.fix_branch, "delivery_worktree": state.worktree,
                 "log": [f"prepare_delivery: fix PR from {state.fix_branch}"]}
     prefix = deps.config.github.notes_prefix if state.delivery is PrKind.NOTES_ONLY else deps.config.fixes.branch_prefix
+    prefix = compare.prefix(prefix, state.compare)
     try:
         name = gitops.next_branch_name(deps.run, deps.repo_root, prefix, deps.now().date())
         worktree = gitops.create_worktree(deps.run, deps.repo_root, name, deps.config.fixes.base)
@@ -305,13 +308,54 @@ def push_delivery(state: RunState, deps: Deps) -> dict:
 def create_pr(state: RunState, deps: Deps) -> dict:
     existing = deps.github.open_pr_for(state.delivery_branch)
     if existing:
-        return {"pr_url": existing["html_url"], "pr_number": existing["number"], "pr_kind": state.delivery,
-                "log": [f"create_pr: an open PR already exists for {state.delivery_branch}: {existing['html_url']}"]}
+        out = {"pr_url": existing["html_url"], "pr_number": existing["number"], "pr_kind": state.delivery,
+               "log": [f"create_pr: an open PR already exists for {state.delivery_branch}: {existing['html_url']}"]}
+        if state.compare:
+            # e.g. a re-run after the draft was created but before it was labelled
+            if not existing.get("draft"):
+                out["caveats"] = [f"PR #{existing['number']} for {state.delivery_branch} already existed and is not "
+                                  "a draft: it was reused as it is, not recreated"]
+            _label(existing["number"], out, deps)
+        return out
     title, body = pr_text(state, deps)
     base = deps.config.fixes.base.split("/", 1)[-1]
-    pr = deps.github.create_pr(state.delivery_branch, base, title, body)       # guarded inside the client
-    return {"pr_url": pr["html_url"], "pr_number": pr["number"], "pr_kind": state.delivery,
-            "log": [f"create_pr: {state.delivery.value} PR #{pr['number']} {pr['html_url']}"]}
+    caveats = []
+    try:
+        pr = deps.github.create_pr(state.delivery_branch, base, title, body,       # guarded inside the client
+                                   draft=state.compare)
+    except DryRunBlocked:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        if not state.compare:
+            raise
+        # the draft did not work: open a normal PR instead, with DO NOT MERGE in its title
+        caveats.append(f"the draft PR could not be created ({_err(exc)}); a normal PR was opened instead")
+        title = f"{compare.LABEL} - {title}"
+        try:
+            pr = deps.github.create_pr(state.delivery_branch, base, title, body)
+        except Exception as exc2:  # noqa: BLE001
+            raise RuntimeError(f"draft PR: {_err(exc)}; normal PR: {_err(exc2)}") from exc2
+    out = {"pr_url": pr["html_url"], "pr_number": pr["number"], "pr_kind": state.delivery,
+           "log": [f"create_pr: {state.delivery.value} PR #{pr['number']} {pr['html_url']}"
+                   + (" (draft)" if state.compare and not caveats else "")] + [f"create_pr: {c}" for c in caveats]}
+    if caveats:
+        out["caveats"] = caveats
+    if state.compare:
+        _label(pr["number"], out, deps)
+    return out
+
+
+def _label(number: int, out: dict, deps: Deps) -> None:
+    """Adds the DO NOT MERGE label; a failure is a caveat and the PR stands."""
+    try:
+        deps.github.add_labels(number, [compare.LABEL])
+        out["log"].append(f"create_pr: labelled #{number} {compare.LABEL}")
+    except DryRunBlocked:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        msg = f"the {compare.LABEL} label could not be added to PR #{number}: {_err(exc)}"
+        out["caveats"] = out.get("caveats", []) + [msg]
+        out["log"].append(f"create_pr: {msg}")
 
 
 def _ascii(text: str) -> str:
@@ -384,6 +428,8 @@ def pr_text(state: RunState, deps: Deps):
         lines += ["", f"Unclassified (no rule matched, needs a human): {o.unclassified}"]
     lines += ["", o.not_fixable_line(), "", "| Why | CVEs |", "|---|---|"]
     lines += [f"| {why} | {n} |" for why, n in o.not_fixable]
+    if state.compare:
+        title, lines = compare.TITLE_PREFIX + title, [compare.BODY_NOTE, ""] + lines
     return _ascii(title), _ascii("\n".join(lines).strip() + "\n")
 
 

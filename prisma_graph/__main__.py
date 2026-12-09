@@ -4,7 +4,8 @@ Dry-run is the default. --live turns it off; --allow lets one kind of write
 through while staying in dry-run (e.g. --allow jenkins_trigger). --stop-after
 pauses the run after the named step (e.g. --stop-after fetch_scan); repeat it to
 pause at several steps. --scan uses a specific prisma-cloud-ondemand-scan build as
-the baseline.
+the baseline. --compare makes a comparison run next to the skill's: its own branch
+prefix, "[graph]" PR titles, and draft PRs with the DO NOT MERGE label.
 
 --state-file keeps the run's checkpoints in a SQLite file, so a later process can
 continue it with --resume (the Jenkins job runs one stage per process, each with
@@ -48,6 +49,9 @@ def main(argv=None, deps_factory=build_deps) -> int:
                      help="allow one write action while in dry-run; repeatable")
     run.add_argument("--scan", type=int, metavar="BUILD",
                      help="use this prisma-cloud-ondemand-scan build as the baseline (skips the age checks)")
+    run.add_argument("--compare", action="store_true",
+                     help="comparison run next to the skill's: own branch prefix (CVE-fixes-graph_...), "
+                          "\"[graph]\" PR titles, draft PRs with the DO NOT MERGE label")
     run.add_argument("--table", action="store_true",
                      help="print the full per-finding table (severity order) in the report")
     run.add_argument("--stop-after", action="append", default=[], choices=list(NODES), metavar="STEP",
@@ -80,6 +84,8 @@ def main(argv=None, deps_factory=build_deps) -> int:
         parser.error("--only-at only applies to --resume")
     if args.resume and args.scan is not None:
         parser.error("--scan only applies to a new run, not to --resume")
+    if args.resume and args.compare:
+        parser.error("--compare only applies to a new run: a resumed run keeps the mode it started with")
     if args.state_file and not args.resume and args.state_file.exists():
         parser.error(f"{args.state_file} already holds a run: use --resume, or remove the file to start over")
     if args.resume and not args.state_file.exists():
@@ -118,7 +124,7 @@ def _run(args, deps: Deps, checkpointer) -> int:
         print(f"resuming at: {', '.join(before.next)}", flush=True)
         start = None
     else:
-        start = RunState(dry_run=deps.guard.dry_run, requested_scan=args.scan)
+        start = RunState(dry_run=deps.guard.dry_run, requested_scan=args.scan, compare=args.compare)
 
     for update in app.stream(start, thread, stream_mode="updates"):
         for _node, changes in update.items():

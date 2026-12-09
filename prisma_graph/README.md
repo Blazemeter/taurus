@@ -78,6 +78,7 @@ Testing flags for `run` (they combine):
 | `--live` | Turn dry-run off (publishing still needs a human approval) |
 | `--stop-after <step>` | Pause after that step and print the step that would run next. If the run never reaches it, it runs to the end |
 | `--scan <build#>` | Use that `prisma-cloud-ondemand-scan` build as the baseline. Skips the 24h and push-time checks; the freshness gate still runs |
+| `--compare` | Comparison run next to the skill's: `CVE-fixes-graph_` branches, `[graph]` PR titles, draft PRs with the `DO NOT MERGE` label. If the draft fails, a normal PR titled `DO NOT MERGE - ...` is opened instead; a refused label is a caveat. In Jenkins: `COMPARE=true` |
 | `--table` | Print the full per-finding table in the report (severity, then CVSS order) |
 | `--model <provider:model>` | Override `default_model` (nodes with their own model in the config keep it) |
 | `--state-file <path>` | Keep the run's checkpoints in a SQLite file (no credentials are stored) |

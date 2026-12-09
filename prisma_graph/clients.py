@@ -268,11 +268,20 @@ class GithubClient(_Base):
         pulls = self._request("GET", url, headers=self._headers()).json()
         return pulls[0] if pulls else None
 
-    def create_pr(self, head: str, base: str, title: str, body: str) -> dict:
+    def create_pr(self, head: str, base: str, title: str, body: str, draft: bool = False) -> dict:
         self.guard.require(Action.PULL_REQUEST, f"{head} -> {base}")
         url = f"{self.API}/repos/{self.repo}/pulls"
-        return self._request("POST", url, headers=self._headers(),
-                             json={"title": title, "head": head, "base": base, "body": body}).json()
+        payload = {"title": title, "head": head, "base": base, "body": body}
+        if draft:
+            payload["draft"] = True
+        return self._request("POST", url, headers=self._headers(), json=payload).json()
+
+    def add_labels(self, number: int, labels: list) -> None:
+        """Adds labels to a PR (the issues API); part of opening it, so guarded the same way."""
+        self.guard.require(Action.PULL_REQUEST, f"label #{number}")
+        url = f"{self.API}/repos/{self.repo}/issues/{number}/labels"
+        # adding a label already there changes nothing: safe to retry
+        self._request("POST", url, idempotent=True, headers=self._headers(), json={"labels": labels})
 
 
 class SlackClient(_Base):

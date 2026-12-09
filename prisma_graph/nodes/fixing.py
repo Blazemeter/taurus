@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from prisma_graph import compare
 from prisma_graph.deps import Deps
 from prisma_graph.evidence.npm import NpmRegistry, npm_name_from_path, tool_dir_of, tool_dir_overrides
 from prisma_graph.evidence.runtimes import DOTNET_RELEASES, dotnet_sdk_version, sdk_tarball
@@ -29,7 +30,8 @@ AGENT_RECIPES = {Recipe.DOTNET_SDK_BUMP, Recipe.RUBY_VERSION_BUMP, Recipe.RUBY_G
 
 def prepare_branch(state: RunState, deps: Deps) -> dict:
     cfg = deps.config.fixes
-    name = gitops.next_branch_name(deps.run, deps.repo_root, cfg.branch_prefix, deps.now().date())
+    name = gitops.next_branch_name(deps.run, deps.repo_root, compare.prefix(cfg.branch_prefix, state.compare),
+                                   deps.now().date())
     worktree = gitops.create_worktree(deps.run, deps.repo_root, name, cfg.base)
     return {"fix_branch": name, "worktree": str(worktree),
             "log": [f"prepare_branch: {name} at {worktree} (from {cfg.base}, local only)"]}

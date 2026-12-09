@@ -305,6 +305,7 @@ class Counts(BaseModel):
 class RunState(BaseModel):
     dry_run: bool = True
     requested_scan: Optional[int] = None   # --scan: use this baseline scan build
+    compare: bool = False                  # --compare: own branch prefix, draft PR with the DO NOT MERGE label
 
     # acquisition (phase 1)
     unstable_pushed_at: Optional[datetime] = None

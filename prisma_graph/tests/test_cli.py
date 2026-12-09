@@ -73,6 +73,23 @@ def test_state_file_misuse_is_refused(tmp_path, capsys):
         main(["run", "--state-file", str(state)], deps_factory=factory())
     with pytest.raises(SystemExit):
         main(["run", "--state-file", str(state), "--resume", "--scan", "400"], deps_factory=factory())
+    with pytest.raises(SystemExit):                           # the run keeps the mode it started with
+        main(["run", "--state-file", str(state), "--resume", "--compare"], deps_factory=factory())
+
+
+def test_compare_is_kept_in_the_run(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    from prisma_graph.config import load_config
+    from prisma_graph.graph import build_graph, serializer
+    from prisma_graph.guard import WriteGuard
+    state = tmp_path / "run.sqlite"
+    main(["run", "--compare", "--state-file", str(state), "--stop-after", "fetch_scan"], deps_factory=factory())
+    with closing(sqlite3.connect(str(state), check_same_thread=False)) as conn:
+        app = build_graph(factory()(load_config(None), None, WriteGuard()),
+                          checkpointer=SqliteSaver(conn, serde=serializer()))
+        assert app.get_state({"configurable": {"thread_id": "prisma-graph-run"}}).values["compare"] is True
 
 
 def test_model_override_and_guard_flags_reach_the_deps(tmp_path):
@@ -94,6 +111,7 @@ def test_a_stopped_run_exits_3_but_a_dry_run_block_exits_0(capsys):
 @pytest.mark.parametrize("stage, env, message", [
     ("fix", {"ALLOW_WRITES": "git_push,jira"}, "'jira' is not one of"),
     ("fix", {"SCAN_BUILD": "400;rm -rf /"}, "SCAN_BUILD must be a build number"),
+    ("fix", {"COMPARE": "yes"}, "COMPARE must be true or false"),
     ("publish", {}, "unknown stage"),
 ])
 def test_the_jenkins_stage_script_refuses_bad_input(tmp_path, stage, env, message):

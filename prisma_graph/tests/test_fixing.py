@@ -62,6 +62,12 @@ def test_branch_name_and_worktree(repo):
     assert (repo / ".worktrees" / out["fix_branch"] / "Dockerfile").exists()
 
 
+def test_a_comparison_run_takes_its_own_branch_name(repo):
+    deps = deps_for(repo)
+    out = fixing.prepare_branch(RunState(compare=True), deps)
+    assert out["fix_branch"] == f"CVE-fixes-graph_{deps.now().date().isoformat()}"
+
+
 def test_branch_name_takes_a_suffix_when_the_name_exists_on_origin(repo):
     today = make_deps().now().date().isoformat()
     git(repo, "push", "-q", "origin", f"master:refs/heads/CVE-fixes_{today}")

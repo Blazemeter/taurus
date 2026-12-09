@@ -204,6 +204,15 @@ def test_notes_only_commits_the_lesson_on_a_notes_branch(repo):
         [deliver.LESSONS_REL]
 
 
+def test_comparison_delivery_branches_take_the_graph_prefix(repo):
+    lesson = Lesson(kind="lesson", summary="s", heading="## Python", new_text="### x\ny")
+    for kind, lesson_, name in ((PrKind.R_ONLY, None, "CVE-fixes-graph_2026-12-04"),
+                                (PrKind.NOTES_ONLY, lesson, "CVE-notes-graph_2026-12-04")):
+        state = RunState(delivery=kind, lesson=lesson_, counts=counts(r=1), compare=True)
+        out = deliver.prepare_delivery(state, deps_for(repo, allow=["git_push", "pull_request"]))
+        assert out["delivery_branch"] == name
+
+
 def test_a_replacement_missing_on_the_base_stops_the_delivery_only(repo):
     lesson = Lesson(kind="lesson", summary="s", old_text="not on master", new_text="x")
     state = deliver_steps(RunState(delivery=PrKind.NOTES_ONLY, lesson=lesson, counts=counts()),
@@ -290,6 +299,86 @@ def test_an_open_pr_for_the_branch_is_reused():
     http = pr_http(existing={"number": 5, "html_url": "https://pr/5"})
     out = deliver.create_pr(fix_state(), deps_for(http=http))
     assert out["pr_number"] == 5 and out["pr_kind"] is PrKind.FIX and not http.posted()
+
+
+LABELS = r"api\.github\.com/repos/Blazemeter/taurus/issues/77/labels$"
+
+
+def compare_http(label=None, pr=None):
+    http = pr_http()
+    if pr is not None:
+        http.routes = [r for r in http.routes if r[0] != "POST"]
+        http.on("POST", PULLS + "$", pr)
+    http.on("POST", LABELS, label or FakeResponse(body=[{"name": "DO NOT MERGE"}]))
+    return http
+
+
+def test_a_comparison_pr_is_a_labelled_draft_with_its_own_title():
+    http = compare_http()
+    out = deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+    sent = http.kwargs[http.calls.index(("POST", "https://api.github.com/repos/Blazemeter/taurus/pulls"))]["json"]
+    assert sent["draft"] is True and sent["title"] == "[graph] CVE fixes - 2026-12-04"
+    assert sent["body"].startswith("Comparison run of the prisma_graph pipeline")
+    assert http.kwargs[-1]["json"] == {"labels": ["DO NOT MERGE"]}
+    assert out["pr_number"] == 77 and "caveats" not in out
+
+
+def test_a_normal_pr_is_not_a_draft_and_gets_no_label():
+    http = compare_http()
+    deliver.create_pr(fix_state(), deps_for(allow=["pull_request"], http=http))
+    assert "draft" not in http.kwargs[-1]["json"] and len(http.posted()) == 1
+
+
+def test_a_label_github_refuses_leaves_the_draft_pr_and_a_caveat():
+    http = compare_http(label=FakeResponse(403))
+    out = deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+    assert out["pr_number"] == 77
+    assert out["caveats"] == ["the DO NOT MERGE label could not be added to PR #77: HttpError: HTTP 403 on POST "
+                              "https://api.github.com/repos/Blazemeter/taurus/issues/77/labels"]
+
+
+def test_a_reused_pr_in_a_comparison_run_is_labelled_and_a_non_draft_is_reported():
+    for draft, caveats in ((True, None), (False, ["PR #77 for CVE-fixes_2026-12-04 already existed and is not a "
+                                                  "draft: it was reused as it is, not recreated"])):
+        http = compare_http()
+        http.routes = [r for r in http.routes if r[0] != "GET"]
+        http.on("GET", PULLS, FakeResponse(body=[{"number": 77, "html_url": "https://pr/77", "draft": draft}]))
+        out = deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+        assert out["pr_number"] == 77 and out.get("caveats") == caveats
+        assert http.posted() == ["https://api.github.com/repos/Blazemeter/taurus/issues/77/labels"]
+
+
+def test_a_comparison_dry_run_preview_says_draft_and_label():
+    out = deliver.prepare_delivery(fix_state(compare=True), deps_for())
+    assert out["log"][0] == "prepare_delivery: dry-run PR preview - title: [graph] CVE fixes - 2026-12-04 (draft, label DO NOT MERGE)"
+
+
+def test_a_draft_github_refuses_falls_back_to_a_normal_labelled_pr():
+    http = compare_http(pr=[FakeResponse(422), FakeResponse(status_code=201, body={"number": 77, "html_url": "https://pr/77"})])
+    out = deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+    pulls = [k["json"] for (m, u), k in zip(http.calls, http.kwargs) if m == "POST" and u.endswith("/pulls")]
+    assert pulls[0]["draft"] is True and "draft" not in pulls[1]
+    assert pulls[0]["title"] == "[graph] CVE fixes - 2026-12-04"
+    assert pulls[1]["title"] == "DO NOT MERGE - [graph] CVE fixes - 2026-12-04"
+    assert out["pr_number"] == 77 and out["caveats"][0].startswith("the draft PR could not be created (HttpError: HTTP 422")
+    assert http.kwargs[-1]["json"] == {"labels": ["DO NOT MERGE"]}
+
+
+def test_when_the_draft_and_the_normal_pr_both_fail_both_reasons_are_reported():
+    http = compare_http(pr=FakeResponse(422))
+    with pytest.raises(RuntimeError, match=r"draft PR: HttpError: HTTP 422 .*; normal PR: HttpError: HTTP 422"):
+        deliver.create_pr(fix_state(compare=True), deps_for(allow=["pull_request"], http=http))
+    assert len(http.posted()) == 2
+
+
+def test_a_normal_run_pr_failure_is_not_retried():
+    from prisma_graph.clients import HttpError
+    http = pr_http()
+    http.routes = [r for r in http.routes if r[0] != "POST"]
+    http.on("POST", PULLS + "$", FakeResponse(422))
+    with pytest.raises(HttpError):
+        deliver.create_pr(fix_state(), deps_for(allow=["pull_request"], http=http))
+    assert len(http.posted()) == 1
 
 
 def test_the_fix_pr_body_is_short_ascii_and_in_words():

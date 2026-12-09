@@ -24,6 +24,8 @@
 #                 jenkins_trigger, git_push, pull_request, slack (empty: everything blocked)
 #   MODEL         optional provider:model overriding the config's default_model
 #   SCAN_BUILD    optional prisma-cloud-ondemand-scan build number as the baseline (fix stage only)
+#   COMPARE       "true": a comparison run next to the skill's (fix stage only; the run keeps it):
+#                 CVE-fixes-graph_ branches, "[graph]" draft PRs with the DO NOT MERGE label
 #   STATE_FILE    where the run's checkpoints live
 #   LOG_FILE      optional: the output is also appended here (the job archives it)
 #
@@ -60,6 +62,11 @@ case "$stage" in
             esac
             args+=(--scan "$SCAN_BUILD")
         fi
+        case "${COMPARE:-}" in
+            true) args+=(--compare) ;;
+            ""|false) ;;
+            *) echo "COMPARE must be true or false, got '$COMPARE'" >&2; exit 2 ;;
+        esac
         args+=(--stop-before push_branch --stop-before recount --stop-before notify_slack)
         ;;
     push)
