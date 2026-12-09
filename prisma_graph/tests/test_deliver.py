@@ -134,7 +134,7 @@ def decide(state):
     (RunState(stop_reason="jenkins down", counts=counts(r=0)), None),
     (RunState(stop_reason="branch build inconclusive", counts=counts(r=2)), PrKind.R_ONLY),
     (RunState(gate=GateResult(outcome="runtime-patch-only"), no_pr_note="ruby", counts=counts(r=1)), PrKind.R_ONLY),
-    (RunState(no_pr_note="still awaiting a human: branch CVE-fixes_2026-11-30", counts=counts(r=1)), PrKind.R_ONLY),
+    (RunState(no_pr_note="the scan hung", counts=counts(r=1)), PrKind.R_ONLY),
 ])
 def test_delivery_decision(state, kind):
     assert decide(state)["delivery"] is kind

@@ -5,7 +5,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from prisma_graph.nodes import fixing, review
-from prisma_graph.state import AppliedFix, FixType, PlannedFix, Recipe, ReviewComment, RunState
+from prisma_graph.state import FixType, PlannedFix, Recipe, ReviewComment, RunState
 from prisma_graph.tests.fakes import FIXTURES, FakeLLM, Shell, git_repo
 from prisma_graph.tests.helpers import make_deps
 
@@ -143,76 +143,6 @@ def test_push_when_allowed(repo):
     state, deps = committed_fix(repo, FakeLLM(), allow=["git_push"])
     out = review.push_branch(state, deps)
     assert out["pushed"] and f"refs/heads/{state.fix_branch}" in git(repo, "ls-remote", "origin")
-
-
-# ---------------------------------------------------------------- Ruby step 2 (ruby_reuse_check)
-
-def older_ruby_branch(repo, name="CVE-fixes_2026-11-30", version="2.19.10"):
-    dockerfile = (repo / "Dockerfile").read_text().replace(
-        "FROM", f"RUN gem install json -v {version} --no-document\nFROM", 1)
-    git(repo, "checkout", "-q", "-b", name)
-    (repo / "Dockerfile").write_text(dockerfile)
-    git(repo, "commit", "-qam", "older ruby fix")
-    git(repo, "push", "-q", "origin", name)
-    git(repo, "checkout", "-q", "master")
-
-
-def ruby_state(repo, http, version="2.19.10", recipes=(Recipe.RUBY_GEM_INSTALL,)):
-    state, deps = committed_fix(repo, FakeLLM(), allow=["git_push"])
-    deps.web.http = http
-    applied = [AppliedFix(group=f"g{i}", recipe=r, package="json", target_version=version, cves=["CVE-2"],
-                          outcome="applied", files=["Dockerfile"]) for i, r in enumerate(recipes)]
-    return state.model_copy(update={"applied": applied}), deps
-
-
-def pulls(state=None, merged=False):
-    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
-    http = FakeHttp()
-    body = [] if state is None else [{"state": state, "merged_at": "2026-12-01T00:00:00Z" if merged else None}]
-    http.on("GET", r"api\.github\.com/repos/Blazemeter/taurus/pulls\?state=all&head=Blazemeter:CVE-fixes_2026-11-30",
-            FakeResponse(body=body))
-    return http
-
-
-def test_a_ruby_fix_an_open_branch_already_carries_is_not_pushed_again(repo):
-    older_ruby_branch(repo)
-    state, deps = ruby_state(repo, pulls("open"))
-    out = review.ruby_reuse_check(state, deps)
-    assert out["no_pr_note"] == ("still awaiting a human: branch CVE-fixes_2026-11-30 already carries this Ruby gem "
-                                 "install (Ruby runtime patch)")
-    assert out["fix_branch"] is None and state.fix_branch not in git(repo, "branch")      # local leftovers removed
-    assert "stop_reason" not in out                                                       # a no-fix run, not an error
-
-
-def test_a_squash_merged_branch_does_not_count(repo):
-    older_ruby_branch(repo)
-    state, deps = ruby_state(repo, pulls("closed", merged=True))
-    out = review.ruby_reuse_check(state, deps)
-    assert "no_pr_note" not in out
-
-
-def test_without_github_the_diff_decides_and_the_run_says_so(repo):
-    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
-    older_ruby_branch(repo)
-    http = FakeHttp()
-    http.on("GET", r"api\.github\.com/", FakeResponse(503))
-    state, deps = ruby_state(repo, http)
-    out = review.ruby_reuse_check(state, deps)
-    assert out["no_pr_note"] and any("decided from its diff alone" in c for c in out["caveats"])
-
-
-def test_ruby_rule_needs_the_same_version_and_only_gem_fixes(repo):
-    older_ruby_branch(repo, version="2.19.10")
-    for version, recipes in (("2.19.1", (Recipe.RUBY_GEM_INSTALL,)),
-                             ("2.19.10", (Recipe.RUBY_GEM_INSTALL, Recipe.REQUIREMENTS_PIN))):
-        state, deps = ruby_state(repo, pulls("open"), version, recipes)
-        assert "no_pr_note" not in review.ruby_reuse_check(state, deps)
-
-
-def test_graph_routes_a_ruby_skip_to_recount_without_review():
-    from prisma_graph.graph import route_after_reuse_check
-    assert route_after_reuse_check(RunState(no_pr_note="still awaiting a human: x", fix_branch=None)) == "recount"
-    assert route_after_reuse_check(RunState(fix_branch="CVE-fixes_x")) == "review_fix"
 
 
 # ---------------------------------------------------------------- added after the phase-5 review

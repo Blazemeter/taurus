@@ -132,7 +132,6 @@ def staged_run(tmp_path, monkeypatch, outcomes):
     monkeypatch.setattr(graph, "route_after_freshness", lambda s: "identify_master_build")
     monkeypatch.setattr(graph, "route_after_plan", lambda s: "recount" if s.stop_reason else "prepare_branch")
     monkeypatch.setattr(graph, "route_after_apply", lambda s: "recount" if s.stop_reason else "unit_tests")
-    monkeypatch.setattr(graph, "route_after_reuse_check", lambda s: "recount" if s.stop_reason else "review_fix")
     outcomes.setdefault("decide_delivery", {"delivery": PrKind.R_ONLY})
     tmp_path.mkdir(parents=True, exist_ok=True)
     state, result = tmp_path / "run.sqlite", {}

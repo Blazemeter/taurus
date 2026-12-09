@@ -1,9 +1,5 @@
-"""Phase 5: the Ruby-reuse check, independent review of the fix commit, triage, and the push
-(SKILL.md steps 12-13 and "Ruby gems" step 2).
+"""Phase 5: independent review of the fix commit, triage, and the push (SKILL.md steps 12-13).
 
-- ruby_reuse_check (right after the commit, before any review spend): when every fix of this
-  run is a Ruby gem install and an earlier CVE-fixes_* branch still awaits a human with the
-  same install, nothing new is pushed - the run continues as a no-fix run with a note.
 - review_fix: a reviewer model reads the committed-but-unpushed diff. Its only tools are
   read-only and confined to the fix worktree (read_file, list_dir): it reads and reports,
   it changes nothing (SKILL.md step 12).
@@ -19,9 +15,8 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
-from typing import List, Literal, Optional, Tuple
+from typing import List, Literal
 
 from pydantic import BaseModel
 
@@ -33,7 +28,7 @@ from prisma_graph.llm import _json_from_text, structured
 from prisma_graph.nodes import fixing
 from prisma_graph.nodes.evidence import _err
 from prisma_graph.nodes.plan import LESSONS
-from prisma_graph.state import Recipe, ReviewComment, RunState
+from prisma_graph.state import ReviewComment, RunState
 
 REVIEW_FOCUS = """Look for, at least:
 - a fix that will not actually land in the image (a pin the resolver overrides, an override the
@@ -106,72 +101,6 @@ def _diff(deps: Deps, state: RunState) -> str:
 
 def _norm(path: str) -> str:
     return Path(path.strip()).as_posix()        # "./Dockerfile " -> "Dockerfile"
-
-
-# ---------------------------------------------------------------------------------- Ruby step 2
-
-def ruby_reuse_check(state: RunState, deps: Deps) -> dict:
-    branch, caveats = _awaiting_branch_with_same_gem_fix(state, deps)
-    if not branch:
-        return {"caveats": caveats, "log": ["ruby_reuse_check: not applicable"]}
-    note = f"still awaiting a human: branch {branch} already carries this Ruby gem install (Ruby runtime patch)"
-    # nothing new will be pushed: drop the local branch so the next run does not take a -N suffix
-    gitops.remove_worktree(deps.run, deps.repo_root, Path(state.worktree), delete_branch=state.fix_branch)
-    return {"no_pr_note": note, "caveats": caveats, "worktree": None, "fix_branch": None,
-            "log": [f"ruby_reuse_check: not pushing - {note}; removed local {state.fix_branch}"]}
-
-
-def _awaiting_branch_with_same_gem_fix(state: RunState, deps: Deps) -> Tuple[Optional[str], List[str]]:
-    """An earlier CVE-fixes_* branch that still awaits a human and adds the same gem installs.
-
-    SKILL.md "Ruby gems" step 2 applies when a Ruby gem install is this run's only fix (the
-    skill says default gem; any gem install is treated the same, since a second branch with an
-    identical install is never useful). Squash merges leave a merged branch "unmerged" to
-    git, so a branch counts only if its own diff against master still adds every install AND
-    GitHub shows no merged or closed PR for it (if GitHub cannot be asked, the diff decides).
-    """
-    landed = [a for a in state.applied if a.outcome == "applied"]
-    if not landed or any(a.recipe is not Recipe.RUBY_GEM_INSTALL for a in landed):
-        return None, []
-    repo, caveats = deps.repo_root, []
-    fetch = deps.run(["git", "fetch", "-q", "--prune", "origin",
-                      "+refs/heads/CVE-fixes_*:refs/remotes/origin/CVE-fixes_*"],
-                     cwd=str(repo), capture_output=True, text=True, timeout=300, check=False)
-    if fetch.returncode != 0:
-        caveats.append(f"Ruby-reuse check: fetching CVE-fixes_* branches failed; used the local refs "
-                       f"({(fetch.stderr or '')[-150:]})")
-    base = deps.config.fixes.base
-    for ref in gitops.git(deps.run, repo, "branch", "-r", "--list", "origin/CVE-fixes_*", check=False).split():
-        name = ref.split("/", 1)[1]
-        if name == state.fix_branch:
-            continue
-        added = gitops.git(deps.run, repo, "diff", f"{base}...{ref}", "--", "Dockerfile", check=False)
-        if not all(re.search(rf"^\+.*gem install {re.escape(a.package)} -v {re.escape(a.target_version)}(?=\s|$|\\)",
-                             added, re.MULTILINE) for a in landed):
-            continue
-        pr = _pr_state(deps, name)
-        if pr in ("merged", "closed"):
-            continue
-        if pr is None:
-            caveats.append(f"Ruby-reuse check: could not ask GitHub about {name}'s PR; decided from its diff alone")
-        return name, caveats
-    return None, caveats
-
-
-def _pr_state(deps: Deps, branch: str) -> Optional[str]:
-    """'open' | 'merged' | 'closed' | 'none' for the branch's PR, or None when GitHub can't be asked."""
-    owner = deps.config.github.repo.split("/")[0]
-    try:
-        pulls = deps.web.get_json(f"https://api.github.com/repos/{deps.config.github.repo}/pulls"
-                                  f"?state=all&head={owner}:{branch}")
-    except Exception:  # noqa: BLE001
-        return None
-    if not pulls:
-        return "none"
-    pr = pulls[0]
-    if pr.get("merged_at"):
-        return "merged"
-    return "closed" if pr.get("state") == "closed" else "open"
 
 
 # ---------------------------------------------------------------------------------- step 12
@@ -302,7 +231,3 @@ def push_branch(state: RunState, deps: Deps) -> dict:
     deps.guard.require(Action.GIT_PUSH, f"{state.fix_branch} -> origin")
     gitops.git(deps.run, Path(state.worktree), "push", "-u", "origin", state.fix_branch, timeout=600)
     return {"pushed": True, "log": [f"push_branch: pushed {state.fix_branch} ({(state.fix_commit or '')[:12]})"]}
-
-
-def skipped_by_ruby_rule(state: RunState) -> bool:
-    return bool(state.no_pr_note) and state.fix_branch is None
