@@ -74,6 +74,19 @@ def _stop_on_error(name: str, fn):
     return run
 
 
+def _metered(deps: Deps, fn):
+    """Add the model tokens a node used to the run state (they must outlive the process: the
+    Jenkins stages are separate processes, and a run can be resumed)."""
+    def run(state: RunState) -> dict:
+        before = deps.usage.snapshot()
+        out = fn(state)
+        used = deps.usage.since(before)
+        if used and isinstance(out, dict):
+            out = {**out, "usage": used}
+        return out
+    return run
+
+
 def route_after_plan(state: RunState) -> str:
     if _stopped(state):
         return "pre_pr_recheck"
@@ -183,7 +196,7 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None, stop_before=None
     g = StateGraph(RunState)
     for name, fn in NODES.items():
         boundary = _delivery_error_on_error if name in DELIVERY else _stop_on_error
-        g.add_node(name, boundary(name, partial(fn, deps=deps)))
+        g.add_node(name, _metered(deps, boundary(name, partial(fn, deps=deps))))
 
     g.add_edge(START, "check_credentials")
     g.add_conditional_edges("check_credentials", _next_or_report("find_valid_scan"),

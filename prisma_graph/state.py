@@ -376,5 +376,8 @@ class RunState(BaseModel):
     # things the run could not establish; they qualify every result that depends on them
     caveats: Annotated[List[str], operator.add] = Field(default_factory=list)
 
+    # model token use, one entry per node run that called a model (prisma_graph.usage)
+    usage: Annotated[List[dict], operator.add] = Field(default_factory=list)
+
     # append-only narration, one line per node event
     log: Annotated[List[str], operator.add] = Field(default_factory=list)

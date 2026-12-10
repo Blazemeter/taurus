@@ -39,6 +39,7 @@ Model steps: `plan_fixes` (apply or defer, per package; every answer is checked 
 one allowed file, GET allowlisted hosts; no shell). Both run on any model with structured
 output / tool calling; the packaged config sends no `temperature` (claude-opus-5-5 rejects it).
 Tests never reach a real model: an unscripted model call fails the test.
+The report ends with the run's model use: calls, input / cache / output tokens and cost per model step, from each call's reported usage and the `prices` in `config.yaml` (a model without a price shows tokens only).
 
 Fixing runs in a worktree under `.worktrees/` (gitignored) on a local `CVE-fixes_YYYY-MM-DD`
 branch and ends with a local commit; nothing is pushed in this phase. Notes for running it:
