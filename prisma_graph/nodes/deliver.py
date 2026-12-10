@@ -439,7 +439,8 @@ def _review_line(state: RunState, deps: Deps) -> str:
     applied = sum(1 for cm in state.review if (cm.outcome or "").startswith("applied"))
     recorded = re.search(r"\bon (\S+) \(", state.review_note)       # the model that actually reviewed
     model = recorded.group(1) if recorded else deps.config.model_for("review_fix").model
-    return (f"Review: independent review step on {model}: {len(state.review)} comment(s)"
+    verdict = f"verdict {state.review_verdict}, " if state.review_verdict else ""
+    return (f"Review: independent review step on {model}: {verdict}{len(state.review)} comment(s)"
             + (f", {applied} applied" if state.review else "") + ".")
 
 

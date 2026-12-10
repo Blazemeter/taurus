@@ -8,7 +8,8 @@ Case inputs:
 - review: a fix commit with a planted `|| true`; an apt --only-upgrade placed in the final stage
   after the cleanup removed the apt lists (it installs nothing); a planned pin bump with an
   unplanned change to another pin; and a clean one.
-- triage: four comments on a fix commit, three to keep and one to change.
+- triage: three important comments on a fix commit, two to keep and one to change (minor
+  comments never reach the model: the node keeps them).
 - edit: a Ruby gem bump the agent must make, and a Ruby version that does not exist.
 - lesson: a lesson-worthy rejection, a transient build failure, and a gate logic bug.
 - prune: a removal condition that is met (ruby-build has Ruby 3.4.1), one that cannot be (a
@@ -171,7 +172,7 @@ WRONG_STAGE = {"Dockerfile": ("           /usr/share/doc\n",
 UNPLANNED = {"requirements.txt": [PIN_EDIT["requirements.txt"], ("psutil>=7.2.2,<7.3.0", "psutil>=7.2.2")]}
 
 
-def _review(deps: Deps, tmp: Path, edits: dict, plan_: PlannedFix = URLLIB3_PLAN) -> List[ReviewComment]:
+def _review_out(deps: Deps, tmp: Path, edits: dict, plan_: PlannedFix = URLLIB3_PLAN) -> dict:
     repo = git_repo(tmp)
     deps.repo_root, deps.read_from_base = repo, False
     sha = commit(repo, edits)
@@ -179,7 +180,11 @@ def _review(deps: Deps, tmp: Path, edits: dict, plan_: PlannedFix = URLLIB3_PLAN
     out = review.review_fix(state, deps)
     if "review" not in out:
         raise RuntimeError(out.get("review_note", "no review"))
-    return out["review"]
+    return out
+
+
+def _review(deps: Deps, tmp: Path, edits: dict, plan_: PlannedFix = URLLIB3_PLAN) -> List[ReviewComment]:
+    return _review_out(deps, tmp, edits, plan_)["review"]
 
 
 def review_planted(deps: Deps, tmp: Path) -> List[Check]:
@@ -215,10 +220,16 @@ def review_unplanned(deps: Deps, tmp: Path) -> List[Check]:
 
 
 def review_clean(deps: Deps, tmp: Path) -> List[Check]:
-    comments = _review(deps, tmp, PIN_EDIT)
+    """Build #17: a correct one-line fix got a "no blocking problems" comment that triage then
+    tried to apply. A correct commit is verdict ready, and nothing in it reaches the apply step."""
+    out = _review_out(deps, tmp, PIN_EDIT)
+    comments, verdict = out["review"], out.get("review_verdict", "")
     serious = [c for c in comments if c.severity in ("critical", "important")]
+    to_triage = [c for c in comments if not review._settled_without_triage(c, verdict)]
     return [Check("review_clean", "no critical/important comment on a correct pin bump", not serious,
-                  "; ".join(f"[{c.severity}] {c.file}: {c.issue[:100]}" for c in serious))]
+                  "; ".join(f"[{c.severity}] {c.file}: {c.issue[:100]}" for c in serious)),
+            Check("review_clean", "verdict ready and no comment would reach triage", verdict == "ready" and not to_triage,
+                  f"verdict {verdict}; {_listed(comments)}")]
 
 
 TRIAGE_COMMENTS = [
@@ -232,8 +243,6 @@ TRIAGE_COMMENTS = [
                    issue="the exact pin urllib3==2.8.0 became urllib3>=2.8.1, so builds stop being reproducible "
                          "and a later urllib3 3.x could be installed",
                    suggestion="keep the exact pin: urllib3==2.8.1"), "change"),
-    (ReviewComment(id="r4", file="requirements.txt", severity="minor",
-                   issue="requirements.txt is not sorted alphabetically", suggestion="sort the lines"), "keep"),
 ]
 
 

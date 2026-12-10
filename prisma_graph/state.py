@@ -213,6 +213,8 @@ class ReviewComment(BaseModel):
     severity: Literal["critical", "important", "minor"]
     issue: str
     suggestion: str = ""
+    line: Optional[int] = None       # where in the file, when the reviewer gave it
+    why: str = ""                    # why it matters
     decision: Optional[Literal["change", "keep"]] = None
     justification: str = ""
     outcome: str = ""            # what happened when a "change" was applied
@@ -332,6 +334,9 @@ class RunState(BaseModel):
     # review and push (phase 5)
     review: List[ReviewComment] = Field(default_factory=list)
     review_note: str = ""                     # for the PR body: which reviewer ran, or why none did
+    review_verdict: str = ""                  # ready / with-fixes / not-ready, as the reviewer judged the commit
+    review_summary: str = ""                  # the reviewer's overall assessment
+    review_lesson: str = ""                   # a possible lesson the reviewer saw; write_lesson weighs it
     pushed: bool = False
 
     # delivery (phase 7)

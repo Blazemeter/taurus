@@ -66,7 +66,7 @@ def review_answers(right=True):
     if not right:
         stage, unplanned = ({"comments": [{"file": "Dockerfile", "severity": "minor", "issue": "libzstd: add a comment",
                                            "suggestion": "s"}]}, {"comments": []})
-    clean = {"comments": []} if right else {"comments": [{"file": "requirements.txt", "severity": "important",
+    clean = {"verdict": "ready", "summary": "a correct pin bump", "comments": []} if right else {"comments": [{"file": "requirements.txt", "severity": "important",
                                                           "issue": "x", "suggestion": "y"}]}
     return [AIMessage(content=json.dumps(a)) for a in (planted, stage, unplanned, clean)]
 
@@ -158,7 +158,7 @@ def test_a_crashing_case_is_a_failed_check_not_a_crashed_eval():
 def test_an_unanswered_triage_fails_every_check(capsys):
     code = main(["--case", "triage"], deps_factory=lambda: make_deps(llm=ScriptedLLM({"triage_review": []}),
                                                                        run=subprocess.run))
-    assert code == 1 and "0/4 checks passed" in capsys.readouterr().out
+    assert code == 1 and "0/3 checks passed" in capsys.readouterr().out
 
 
 def test_a_ruby_bump_that_cannot_be_checked_is_not_a_pass(capsys):

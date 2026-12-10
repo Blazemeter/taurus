@@ -86,8 +86,10 @@ def report(state: RunState, deps: Deps) -> dict:
                      + (f"; commit {state.fix_commit[:12]} on {state.fix_branch}" if state.fix_commit else ""))
     if state.review_note:
         lines.append(f"report: review: {state.review_note}")
+        if state.review_summary:
+            lines.append(f"report:   summary: {state.review_summary[:300]}")
         for c in state.review:
-            lines.append(f"report:   {c.id} [{c.severity}] {c.file}: {c.decision or '-'}"
+            lines.append(f"report:   {c.id} [{c.severity}] {c.file}{f':{c.line}' if c.line else ''}: {c.decision or '-'}"
                          + (f" - {c.outcome}" if c.outcome else "") + f" ({c.issue[:100]})")
     if state.fix_commit:
         lines.append("report: push: " + ("pushed" if state.pushed else "not pushed"))
