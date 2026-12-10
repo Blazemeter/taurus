@@ -30,7 +30,8 @@ from prisma_graph.guard import DRY_RUN_PREFIX, Action, DryRunBlocked
 from prisma_graph.llm import structured
 from prisma_graph.nodes.evidence import _err
 from prisma_graph.nodes.plan import LESSONS
-from prisma_graph.outcomes import fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
+from prisma_graph.outcomes import (blocked_rows, fixed_how, not_landed_rows, outcomes, reason_text, rebuild_how,
+                                   rebuild_rows)
 from prisma_graph.state import Bucket, Label, Lesson, PrKind, RunState
 
 LESSONS_REL = "prisma_graph/lessons_learned.md"
@@ -473,11 +474,51 @@ def pr_text(state: RunState, deps: Deps, preview: bool = False):
         lines += ["", _review_line(state, deps)]
     if o.unclassified:
         lines += ["", f"Unclassified (no rule matched, needs a human): {o.unclassified}"]
-    lines += ["", o.not_fixable_line(), "", "| Why | CVEs |", "|---|---|"]
-    lines += [f"| {why} | {n} |" for why, n in o.not_fixable]
+    detail = _blocked_detail(state)
+    lines += ["", o.not_fixable_line(), "", "| Why | CVEs | Detail |", "|---|---|---|"]
+    lines += [f"| {why} | {n} | {detail.get(why, '')} |" for why, n in o.not_fixable]
+    removable = [c for c in state.prune_checks if c.verdict == "met"]
+    if removable:
+        lines += ["", "Temporary fixes whose removal condition is met (report only, nothing was removed):"]
+        lines += [f"- base Dockerfile line {c.line}: {_cut(_md(c.marker), 240)}"
+                  + (f" - {_cut(_md(c.evidence), 420)}" if c.evidence else "")
+                  + (f" ({c.sources[0]})" if c.sources else "") for c in removable]
     if state.compare:
         title, lines = compare.TITLE_PREFIX + title, [compare.BODY_NOTE, ""] + lines
     return _ascii(title), _ascii("\n".join(lines).strip() + "\n")
+
+
+def _md(text: str) -> str:
+    return " ".join(text.split()).replace("|", "/")
+
+
+def _cut(text: str, n: int) -> str:
+    """At most n characters, cut at a word boundary, with "..." when cut."""
+    if len(text) <= n:
+        return text
+    return text[:n].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+
+
+REASONS_SHOWN = 3
+
+
+def _blocked_detail(state: RunState) -> dict:
+    """Reason text -> every package (with its CVE count) and why, for the fixable CVEs a deferral
+    (or the scanner) blocks. The why comes from the plan step's reason, else from the evidence
+    that labelled the row; reasons are capped (most CVEs first), names never are."""
+    by_reason: dict = {}
+    for f, key in blocked_rows(state):
+        c = f.classification
+        why = c.note.rsplit("plan: ", 1)[-1] if "plan: " in c.note else (c.evidence[-1].detail if c.evidence else "")
+        pkg = by_reason.setdefault(reason_text(key), {}).setdefault(f.package, {"cves": set(), "why": _md(why)})
+        pkg["cves"].add(f.cve_id)
+    out = {}
+    for text, pkgs in by_reason.items():
+        ranked = sorted(pkgs.items(), key=lambda kv: (-len(kv[1]["cves"]), kv[0]))
+        parts = [f"{p} ({len(v['cves'])})" + (f": {_cut(v['why'], 140)}" if i < REASONS_SHOWN and v["why"] else "")
+                 for i, (p, v) in enumerate(ranked)]
+        out[text] = "; ".join(parts)
+    return out
 
 
 def _review_line(state: RunState, deps: Deps) -> str:

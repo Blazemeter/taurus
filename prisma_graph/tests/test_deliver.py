@@ -526,7 +526,7 @@ def test_report_lists_out_of_scope_manual_and_summary():
     assert "CVE-1: urllib3 2.8.0 -> 2.9.0" in text
     assert "Not fixable now - a fix exists but is blocked (1 CVEs):" in text
     assert "ruby (1 CVE, major-jump): Only a new major version has the fix" in text
-    assert "Not fixable in this repo: 1 (monitor only); criticals this run: 1 (jmeter-gatling)" in text
+    assert "Not fixable in this repo: 1 (monitor only); criticals this run: 1 finding (jmeter-gatling)" in text
     assert "report: 3 CVEs in the scan. Fixable now: 1 -> 1" in text
 
 
@@ -573,3 +573,43 @@ def test_a_lesson_without_a_fix_pr_or_r_gets_a_notes_only_pr():
     out = deliver.decide_delivery(RunState(gate=GateResult(outcome="runtime-patch-only"), lesson=lesson,
                                            counts=counts()), deps_for())
     assert out["delivery"] is PrKind.NOTES_ONLY
+
+
+def test_the_fix_pr_body_says_why_each_blocked_fix_waits_and_what_can_be_removed():
+    from prisma_graph.state import PruneCheck
+    findings = [finding("CVE-1", fixed=True),
+                finding("CVE-2", label=Label.MAJOR_JUMP, pkg="urwid", note="r-gate x; plan: urwid 4 drops modules "
+                        "bzt/modules/console.py imports"),
+                finding("CVE-3", label=Label.JMETER_GATLING, bucket=Bucket.NOT_ACTIONABLE, pkg="tika")]
+    checks = [PruneCheck(line=64, marker=" TODO: remove upgrade of npm to npm@11 when glob >= 10.5.0", verdict="met",
+                         evidence="Node 22.24.0 bundles npm 10.9.9 | glob ^10.5.0"),
+              PruneCheck(line=292, marker=" remove when ruby bundles json", verdict="not-met")]
+    body = deliver.pr_text(fix_state(findings=findings, prune_checks=checks), deps_for())[1]
+    assert "| Only a new major version has the fix, and it would break taurus or a tool | 1 | urwid (1): urwid 4 " \
+           "drops modules bzt/modules/console.py imports |" in body
+    assert "- base Dockerfile line 64: TODO: remove upgrade of npm to npm@11 when glob >= 10.5.0 - Node 22.24.0 " \
+           "bundles npm 10.9.9 / glob ^10.5.0" in body
+    assert "line 292" not in body and body.isascii()
+
+
+def test_jmeter_gatling_is_counted_per_jar_copy():
+    """Build #17: the same netty CVE in Gatling's jar and in a JMeter driver jar is two findings."""
+    rows = [Finding(cve_id="CVE-N", severity="critical", package="io.netty_netty-handler", version=v, path=p,
+                    classification=Classification(bucket=Bucket.NOT_ACTIONABLE, category="none",
+                                                  label=Label.JMETER_GATLING))
+            for v, p in (("4.1.92", "/root/.bzt/gatling-taurus/3.9.5/lib/netty-handler.jar"),
+                         ("4.1.77", "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver.jar"))]
+    head = report.out_of_scope(rows)[0]
+    assert "2 findings, 1 distinct CVE (2 critical)" in head
+
+
+def test_every_blocked_package_is_named_and_evidence_gives_the_reason_without_a_plan_note():
+    rows = [finding(f"CVE-T{i}", label=Label.UPSTREAM_NOT_BUNDLED, pkg="tar", detail="npm 11.21.3 still bundles tar")
+            for i in range(3)]
+    rows += [finding(f"CVE-{p}", label=Label.UPSTREAM_NOT_BUNDLED, pkg=p, detail=f"npm bundles {p}")
+             for p in ("glob", "minimatch", "undici", "zlib")]
+    detail = deliver._blocked_detail(fix_state(findings=[finding("CVE-1", fixed=True)] + rows))
+    cell = detail["Waiting for an upstream release to bundle the fix (npm and similar)"]
+    assert cell.startswith("tar (3): npm 11.21.3 still bundles tar; glob (1): npm bundles glob;")
+    assert cell.endswith("undici (1); zlib (1)")                   # reasons capped, names never
+    assert deliver._cut("one two three four", 9) == "one two..."

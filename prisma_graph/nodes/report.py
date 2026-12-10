@@ -137,14 +137,22 @@ def _distinct(findings, pred):
 
 
 def out_of_scope(findings) -> list:
-    """SKILL.md step 18, first list: JMeter/Gatling, not fixed by policy."""
-    rows = _distinct(findings, lambda c: c.label is Label.JMETER_GATLING)
+    """SKILL.md step 18, first list: JMeter/Gatling, not fixed by policy. Counted per jar copy:
+    the same CVE in two jars (Gatling's netty and a JMeter driver's) is two findings."""
+    seen, rows = set(), []
+    for f in findings:
+        key = (f.cve_id, f.package, f.version, f.path)
+        if f.classification and f.classification.label is Label.JMETER_GATLING and key not in seen:
+            seen.add(key)
+            rows.append(f)
+    rows.sort(key=lambda f: (SEV_ORDER.index(f.severity) if f.severity in SEV_ORDER else 9, f.cve_id))
     if not rows:
         return []
     sev = {}
     for f in rows:
         sev[f.severity] = sev.get(f.severity, 0) + 1
-    out = [f"JMETER / GATLING - NOT FIXED (out of scope, awareness only): {len(rows)} findings ("
+    out = [f"JMETER / GATLING - NOT FIXED (out of scope, awareness only): {len(rows)} findings, "
+           f"{len({f.cve_id for f in rows})} distinct CVE{'' if len({f.cve_id for f in rows}) == 1 else 's'} ("
            + ", ".join(f"{sev[s]} {s}" for s in SEV_ORDER if s in sev) + ")"]
     out += [f"  {f.cve_id}; {f.severity}; {f.package} {f.version}; {f.path}" for f in rows[:LIST_CAP]]
     if len(rows) > LIST_CAP:
@@ -235,11 +243,12 @@ def summary(state: RunState, deps: Deps) -> list:
             why = rows[0].classification.note.rsplit("plan: ", 1)[-1] if "plan: " in rows[0].classification.note \
                 else reason_text(label)
             out.append(f"    {pkg} ({len(rows)} CVE{'s' if len(rows) > 1 else ''}, {label}): {why[:220]}")
-    crit = _distinct(state.findings, lambda cl: cl.bucket is Bucket.NOT_ACTIONABLE)
-    crit = [f for f in crit if f.severity == "critical"]
+    # per copy, as the JMeter / Gatling list counts (the same CVE in two jars is two findings)
+    crit = {(f.cve_id, f.package, f.version, f.path): f for f in state.findings if f.classification
+            and f.classification.bucket is Bucket.NOT_ACTIONABLE and f.severity == "critical"}.values()
     crit_labels = sorted({f.classification.label.value for f in crit if f.classification.label})
     out.append(f"  Not fixable in this repo: {c.not_actionable} (monitor only); criticals this run: "
-               + (f"{len(crit)} ({', '.join(crit_labels)})" if crit else "none"))
+               + (f"{len(crit)} finding{'' if len(crit) == 1 else 's'} ({', '.join(crit_labels)})" if crit else "none"))
     out.append(f"  Slack: {state.slack_note or 'not reached'}")
     if state.republish_note:
         out.append(f"  Republish: {state.republish_note}")
