@@ -308,7 +308,7 @@ def test_a_rejected_push_stops_the_run_through_recount_and_claims_nothing(repo):
     out = _stop_on_error("push_branch", partial(review.push_branch, deps=deps))(state)
     assert out["stop_reason"].startswith("push_branch failed: GitError") and "pushed" not in out
     after = state.model_copy(update=out)
-    assert not after.pushed and _next_or_recount("recount")(after) == "recount"
+    assert not after.pushed and _next_or_recount("x")(after) == "pre_pr_recheck"
 
 
 def test_files_the_unit_tests_leave_behind_never_block_an_accepted_change(repo):

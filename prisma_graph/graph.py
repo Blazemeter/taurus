@@ -19,7 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
-from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing,
+from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing, recheck,
                                 deliver, notify, plan, prune, report, review, verify)
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
@@ -76,14 +76,14 @@ def _stop_on_error(name: str, fn):
 
 def route_after_plan(state: RunState) -> str:
     if _stopped(state):
-        return "recount"
-    return "prepare_branch" if fixing.has_plan(state) else "recount"
+        return "pre_pr_recheck"
+    return "prepare_branch" if fixing.has_plan(state) else "pre_pr_recheck"
 
 
 def route_after_apply(state: RunState) -> str:
     if _stopped(state):
-        return "recount"
-    return "unit_tests" if fixing.any_applied(state) else "recount"
+        return "pre_pr_recheck"
+    return "unit_tests" if fixing.any_applied(state) else "pre_pr_recheck"
 
 
 DELIVERY = {"write_lesson", "decide_delivery", "prepare_delivery", "commit_delivery", "push_delivery", "create_pr"}
@@ -117,7 +117,7 @@ def _delivery_next(target: str):
 
 def _next_or_recount(target: str):
     def route(state: RunState) -> str:
-        return "recount" if _stopped(state) else target
+        return "pre_pr_recheck" if _stopped(state) else target
     return route
 
 
@@ -157,6 +157,7 @@ NODES = {
     "wait_branch_build": verify.wait_branch_build,
     "branch_scan": verify.branch_scan,
     "decision_gate": verify.decision_gate,
+    "pre_pr_recheck": recheck.pre_pr_recheck,
     "recount": evidence.recount,
     "write_lesson": deliver.write_lesson,
     "decide_delivery": deliver.decide_delivery,
@@ -203,28 +204,29 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None, stop_before=None
     for here, nxt in zip(chain, chain[1:]):
         g.add_conditional_edges(here, _next_or_report(nxt), [nxt, NOTIFY])
 
-    # fixing (phase 4): only when the plan has something to apply; every exit goes through recount,
+    # fixing (phase 4): only when the plan has something to apply; every exit goes through pre_pr_recheck and recount,
     # so the report's counts include what the fixing steps decided (rejected, not applied, ...)
-    g.add_conditional_edges("plan_fixes", route_after_plan, ["prepare_branch", "recount"])
-    g.add_conditional_edges("prepare_branch", _next_or_recount("apply_fixes"), ["apply_fixes", "recount"])
-    g.add_conditional_edges("apply_fixes", route_after_apply, ["unit_tests", "recount"])
-    g.add_conditional_edges("unit_tests", _next_or_recount("coverage_gate"), ["coverage_gate", "recount"])
-    g.add_conditional_edges("coverage_gate", _next_or_recount("commit_fix"), ["commit_fix", "recount"])
-    g.add_conditional_edges("commit_fix", _next_or_recount("review_fix"), ["review_fix", "recount"])
+    g.add_conditional_edges("plan_fixes", route_after_plan, ["prepare_branch", "pre_pr_recheck"])
+    g.add_conditional_edges("prepare_branch", _next_or_recount("apply_fixes"), ["apply_fixes", "pre_pr_recheck"])
+    g.add_conditional_edges("apply_fixes", route_after_apply, ["unit_tests", "pre_pr_recheck"])
+    g.add_conditional_edges("unit_tests", _next_or_recount("coverage_gate"), ["coverage_gate", "pre_pr_recheck"])
+    g.add_conditional_edges("coverage_gate", _next_or_recount("commit_fix"), ["commit_fix", "pre_pr_recheck"])
+    g.add_conditional_edges("commit_fix", _next_or_recount("review_fix"), ["review_fix", "pre_pr_recheck"])
     # review and push (phase 5)
-    g.add_conditional_edges("review_fix", _next_or_recount("triage_review"), ["triage_review", "recount"])
-    g.add_conditional_edges("triage_review", _next_or_recount("apply_review"), ["apply_review", "recount"])
-    g.add_conditional_edges("apply_review", _next_or_recount("push_branch"), ["push_branch", "recount"])
-    g.add_conditional_edges("push_branch", _next_or_recount("trigger_branch_build"), ["trigger_branch_build", "recount"])
+    g.add_conditional_edges("review_fix", _next_or_recount("triage_review"), ["triage_review", "pre_pr_recheck"])
+    g.add_conditional_edges("triage_review", _next_or_recount("apply_review"), ["apply_review", "pre_pr_recheck"])
+    g.add_conditional_edges("apply_review", _next_or_recount("push_branch"), ["push_branch", "pre_pr_recheck"])
+    g.add_conditional_edges("push_branch", _next_or_recount("trigger_branch_build"), ["trigger_branch_build", "pre_pr_recheck"])
     # verification (phase 6): only after a real push; trigger and wait are separate steps so the
     # build number is checkpointed before the long wait
     g.add_conditional_edges("trigger_branch_build", _next_or_recount("wait_branch_build"),
-                            ["wait_branch_build", "recount"])
-    g.add_conditional_edges("wait_branch_build", _next_or_recount("branch_scan"), ["branch_scan", "recount"])
-    g.add_conditional_edges("branch_scan", _next_or_recount("decision_gate"), ["decision_gate", "recount"])
-    g.add_conditional_edges("decision_gate", _next_or_recount("recount"), ["recount"])
+                            ["wait_branch_build", "pre_pr_recheck"])
+    g.add_conditional_edges("wait_branch_build", _next_or_recount("branch_scan"), ["branch_scan", "pre_pr_recheck"])
+    g.add_conditional_edges("branch_scan", _next_or_recount("decision_gate"), ["decision_gate", "pre_pr_recheck"])
+    g.add_conditional_edges("decision_gate", _next_or_recount("pre_pr_recheck"), ["pre_pr_recheck"])
     # delivery (phase 7): runs after recount on every path - a failed fix is delivered too
     # (the failed-fix route); each step stops the delivery on its own error, never the report
+    g.add_edge("pre_pr_recheck", "recount")
     g.add_edge("recount", "write_lesson")
     g.add_edge("write_lesson", "decide_delivery")
     g.add_conditional_edges("decide_delivery", lambda s: "prepare_delivery" if deliver.has_delivery(s) else NOTIFY,
