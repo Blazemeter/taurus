@@ -296,8 +296,8 @@ def decision_gate(state: RunState, deps: Deps) -> dict:
     else:
         gate.outcome, gate.reason = "failed", "no applied fix to verify"
         update = {"stop_reason": "decision gate failed: no applied fix to verify"}
-    findings, settled = settle_rebuild(state, _mark(state, gate), gate)
-    update.update({"gate": gate, "findings": findings,
+    findings, settled, disproved = settle_rebuild(state, _mark(state, gate), gate)
+    update.update({"gate": gate, "findings": findings, "disproved": disproved,
                    "log": [f"decision_gate: {gate.outcome} - {gate.reason}; {gate.aggregate}"] + settled})
     return update
 
@@ -334,7 +334,8 @@ def _at_or_past_fix(f: Finding, installed: str, fixed: List[str]) -> Optional[bo
     return any(r >= 0 for r in results)      # several fixed versions are fixes on different release lines
 
 
-def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult) -> Tuple[List[Finding], List[str]]:
+def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
+                   ) -> Tuple[List[Finding], List[str], List[str]]:
     """The branch build IS a rebuild, so its scan settles every row left to the rebuild (SKILL.md
     step 15: R is only what a rebuild actually clears):
     - gone from the branch scan: rebuild-clearable. An inconclusive row is promoted only when the
@@ -342,14 +343,19 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult) -
     - flagged at a version at or past the fix: the rebuild installed the fix but the scanner still
       flags it: not-landed, a suppression candidate (scanner_lag), never R;
     - flagged at the same version, below the fix, or with an unknown fix version: not-landed, it
-      needs a code change (or a human to check)."""
+      needs a code change (or a human to check).
+    Returns (findings, log lines, disproved): one line per package whose rebuild conclusion the scan
+    disproved (it was rebuild-clearable or inconclusive and did not clear) - write_lesson's input."""
     build = state.branch_build.number if state.branch_build else None
     edited = {(a.package, p.path) for a in state.applied if a.outcome == "applied"
               for p in state.fix_plan if p.group == a.group}
-    out, moved = [], {}
+    out, moved, disproved = [], {}, {}
 
     def relabel(f, c, why, label, **extra):
         moved.setdefault(why, set()).add(f.package)
+        if label is Label.NOT_LANDED:
+            key = (f.package, f.version, c.label.value, extra["text"])
+            disproved.setdefault(key, []).append(f.cve_id)
         return c.model_copy(update={"label": label, "note": f"{extra.pop('text')}; {c.note}".rstrip("; "), **extra})
 
     for f in findings:
@@ -384,7 +390,10 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult) -
             f = f.model_copy(update={"classification": c})
         out.append(f)
     log = [f"settle_rebuild: {why}: {', '.join(sorted(pkgs))}" for why, pkgs in moved.items()]
-    return out, log
+    was_text = {"rebuild-clearable": "judged rebuild-clearable", "inconclusive": "the rebuild gate could not decide"}
+    facts = [f"{pkg} {ver} ({', '.join(sorted(set(cves)))}): {was_text.get(was, was)}; {text}"
+             for (pkg, ver, was, text), cves in disproved.items()]
+    return out, log, facts
 
 
 def _baseline_also_affected(f: Finding, base_versions: List[str], deps: Deps) -> bool:

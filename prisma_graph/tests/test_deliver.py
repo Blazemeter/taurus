@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from prisma_graph.nodes import deliver, report
+from prisma_graph.nodes.deliver import LESSONS_REL
 from prisma_graph.nodes.plan import LESSONS
 from prisma_graph.state import (Bucket, Classification, Counts, FixVerdict, Finding, GateResult, Label, Lesson,
                                 NewCve, PrKind, Recipe, RunState, BranchBuild)
@@ -67,9 +68,29 @@ def lesson_answer(**kw):
     return {**base, **kw}
 
 
-def test_no_lesson_step_without_a_failed_fix():
-    out = deliver.write_lesson(RunState(gate=passed_gate()), deps_for(llm=FakeLLM()))
-    assert "lesson" not in out
+def test_no_lesson_step_without_a_failed_fix_a_disproved_conclusion_or_a_hint():
+    llm = FakeLLM()
+    out = deliver.write_lesson(RunState(gate=passed_gate()), deps_for(llm=llm))
+    assert "lesson" not in out and llm.calls == []
+
+
+def test_a_disproved_conclusion_is_weighed_even_when_the_gate_passed():
+    """Build #17: tar was rebuild-clearable, the rebuild installed the fix, Prisma still flagged it.
+    The skill corrected its notes; the graph said 'nothing to learn from'."""
+    llm = FakeLLM({"write_lesson": lesson_answer(summary="a Prisma-needed row is never rebuild-clearable")})
+    disproved = ["tar 1.35-0.4 (CVE-T): concluded rebuild-clearable; branch build #607 installed 1.35-0.5, "
+                 "but the scanner still flags it"]
+    out = deliver.write_lesson(RunState(gate=passed_gate(), disproved=disproved), deps_for(llm=llm))
+    assert out["lesson"].summary == "a Prisma-needed row is never rebuild-clearable"
+    sent = llm.calls[0][1][1][1]
+    assert "disproved_by_the_branch_scan" in sent and "installed 1.35-0.5" in sent and "rejected_by" not in sent
+
+
+def test_a_reviewer_hint_reaches_the_lesson_step():
+    llm = FakeLLM({"write_lesson": {"decision": "none", "why": "already recorded"}})
+    out = deliver.write_lesson(RunState(gate=passed_gate(), review_lesson="the fix follows the mirror case"),
+                               deps_for(llm=llm))
+    assert "reviewer_hint" in llm.calls[0][1][1][1] and "lesson" not in out
 
 
 def test_a_failed_fix_records_a_valid_lesson():
@@ -267,6 +288,22 @@ def test_a_fix_pr_reuses_the_pushed_fix_branch(repo):
     state = deliver_steps(RunState(delivery=PrKind.FIX, fix_branch="CVE-fixes_2026-12-04", worktree=str(repo),
                                    pushed=True), deps)
     assert state.delivery_branch == "CVE-fixes_2026-12-04" and not state.delivery_error
+
+
+def test_a_lesson_on_a_passed_fix_is_a_new_commit_pushed_to_the_fix_branch(repo):
+    lesson = Lesson(kind="lesson", summary="a Prisma-needed row is never R", heading="## Python",
+                    new_text="### Never R\nThe scanner lags.")
+    deps = deps_for(repo, allow=["pull_request"])
+    git(repo, "checkout", "-q", "-b", "CVE-fixes_2026-12-04")
+    git(repo, "push", "-q", "origin", "CVE-fixes_2026-12-04")
+    state = RunState(delivery=PrKind.FIX, fix_branch="CVE-fixes_2026-12-04", worktree=str(repo), pushed=True,
+                     lesson=lesson, counts=counts())
+    assert deliver._blocked(state, deps) == [deliver.Action.GIT_PUSH]        # the lesson needs a push
+    deps = deps_for(repo, allow=["git_push", "pull_request"])
+    state = deliver_steps(state, deps)
+    assert not state.delivery_error and state.lesson.applied
+    assert "Never R" in git(repo, "show", "origin/CVE-fixes_2026-12-04:prisma_graph/lessons_learned.md")
+    assert git(repo, "rev-list", "--count", "origin/master..origin/CVE-fixes_2026-12-04").strip() == "1"
 
 
 def pr_http(existing=None):
@@ -491,3 +528,48 @@ def test_report_lists_out_of_scope_manual_and_summary():
     assert "ruby (1 CVE, major-jump): Only a new major version has the fix" in text
     assert "Not fixable in this repo: 1 (monitor only); criticals this run: 1 (jmeter-gatling)" in text
     assert "report: 3 CVEs in the scan. Fixable now: 1 -> 1" in text
+
+
+# ---------------------------------------------------------------- a lesson never costs a verified fix PR
+
+def _pushed_fix_branch(repo, lesson):
+    git(repo, "checkout", "-q", "-b", "CVE-fixes_2026-12-04")
+    git(repo, "push", "-q", "origin", "CVE-fixes_2026-12-04")
+    return RunState(delivery=PrKind.FIX, fix_branch="CVE-fixes_2026-12-04", worktree=str(repo), pushed=True,
+                    lesson=lesson, counts=counts())
+
+
+def test_a_lesson_that_cannot_be_committed_on_a_fix_pr_is_a_caveat(repo):
+    lesson = Lesson(kind="lesson", summary="s", heading="## Python", old_text="no such entry", new_text="### X\nY")
+    state = deliver_steps(_pushed_fix_branch(repo, lesson), deps_for(repo, allow=["git_push", "pull_request"]))
+    assert not state.delivery_error and not state.lesson.applied
+    assert any("entry to replace" in c for c in state.caveats)
+    assert git(repo, "rev-list", "--count", "origin/master..origin/CVE-fixes_2026-12-04").strip() == "0"
+    body = deliver.pr_text(fix_state(lesson=state.lesson), deps_for(repo))[1]
+    assert "Lesson recorded" not in body
+    assert "Lesson recorded" in deliver.pr_text(fix_state(lesson=state.lesson), deps_for(repo), preview=True)[1]
+
+
+def test_a_lesson_push_that_fails_on_a_fix_pr_is_a_caveat(repo):
+    lesson = Lesson(kind="lesson", summary="s", heading="## Python", new_text="### A new entry\nY")
+    state = _pushed_fix_branch(repo, lesson)
+    git(repo, "remote", "set-url", "--push", "origin", str(repo / "no-such-origin.git"))
+    state = deliver_steps(state, deps_for(repo, allow=["git_push", "pull_request"]))
+    assert not state.delivery_error and not state.lesson.applied
+    assert any("could not be pushed" in c for c in state.caveats)
+    assert "A new entry" not in (repo / LESSONS_REL).read_text()
+    assert git(repo, "rev-parse", "HEAD") == git(repo, "rev-parse", "origin/CVE-fixes_2026-12-04")
+
+
+def test_the_same_lesson_title_is_never_added_twice():
+    title = next(l for l in LESSONS.read_text().splitlines() if l.startswith("### "))
+    out = deliver.write_lesson(RunState(gate=failed_gate()),
+                               deps_for(llm=FakeLLM({"write_lesson": lesson_answer(new_text=f"{title}\nagain")})))
+    assert "lesson" not in out and "already in the file" in out["caveats"][0]
+
+
+def test_a_lesson_without_a_fix_pr_or_r_gets_a_notes_only_pr():
+    lesson = Lesson(kind="lesson", summary="s", heading="## Python", new_text="### X\nY")
+    out = deliver.decide_delivery(RunState(gate=GateResult(outcome="runtime-patch-only"), lesson=lesson,
+                                           counts=counts()), deps_for())
+    assert out["delivery"] is PrKind.NOTES_ONLY

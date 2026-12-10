@@ -395,6 +395,8 @@ def test_the_branch_rebuild_settles_every_row_left_to_the_rebuild():
     c = count((f, f.classification) for f in final.findings)
     assert c.rebuild_clearable == 1
     assert "settle_rebuild: installed but still flagged: cups, tar" in out["log"]
+    assert [d.split(" (")[0] for d in out["disproved"]] == ["tar 1.35-0.4", "cups 2.4-7.14", "keep 1.0"]
+    assert out["disproved"][0].startswith("tar 1.35-0.4 (CVE-T): judged rebuild-clearable; branch build #700")
 
 
 def test_a_new_version_still_below_the_fix_or_with_no_known_fix_is_never_a_suppression_candidate():
@@ -435,5 +437,5 @@ def test_no_promotion_to_r_when_the_gate_failed_or_this_run_edited_the_package()
 def test_no_branch_scan_leaves_rebuild_rows_alone():
     rows = [row(), os_row("CVE-T", "tar", "1.35-0.4", Label.REBUILD_CLEARABLE)]
     state = fixed_state(findings=rows).model_copy(update={"branch_build": None})
-    findings, log = verify.settle_rebuild(state, state.findings, GateResult(outcome="passed"))
-    assert findings == state.findings and log == []
+    findings, log, disproved = verify.settle_rebuild(state, state.findings, GateResult(outcome="passed"))
+    assert findings == state.findings and log == [] and disproved == []

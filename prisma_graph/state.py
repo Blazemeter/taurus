@@ -355,6 +355,9 @@ class RunState(BaseModel):
     branch_inventory: Dict[str, List[str]] = Field(default_factory=dict)   # "name\x00version" -> paths
     ruby_check: str = ""        # the printed `Ruby CVE check OK: ...` line of the branch build, if any
     gate: Optional[GateResult] = None
+    # earlier conclusions the branch scan disproved (a rebuild-clearable row the rebuild did not
+    # clear), one line per package: write_lesson weighs them even when the gate passed
+    disproved: List[str] = Field(default_factory=list)
     prune_checks: List[PruneCheck] = Field(default_factory=list)   # report only
 
     # reporting and delivery (later phases)
