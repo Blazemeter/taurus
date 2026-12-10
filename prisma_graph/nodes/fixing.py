@@ -252,6 +252,19 @@ def _run(deps: Deps, cmd: List[str], cwd: Path) -> Tuple[int, str]:
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
+def _run_tidy(deps: Deps, cmd: List[str], cwd: Path) -> Tuple[int, str]:
+    """_run, then undo what the run itself wrote into the worktree (the unit tests modify files
+    under tests/resources and leave new ones): only the fix's own edits stay."""
+    before = gitops.changed_files(deps.run, cwd)
+    try:
+        return _run(deps, cmd, cwd)
+    finally:
+        try:
+            gitops.undo_new_changes(deps.run, cwd, before)
+        except gitops.GitError:
+            pass            # the run's result (or its timeout) wins; the diff guard still checks the tree
+
+
 # a failure header is the line right after unittest's "=====" separator (a test's own log line
 # starting with "ERROR: " is not one)
 _FAILED_TEST = re.compile(r"^={20,}\r?\n(?:ERROR|FAIL): (.+?)\s*$", re.MULTILINE)
@@ -279,7 +292,7 @@ def run_unit_tests(deps: Deps, wt: Path) -> TestRun:
     flake". A red run is compared with the same suite on the base, in the same environment: only
     tests that fail on the branch and pass on the base count. Anything unreadable rejects."""
     cfg = deps.config.fixes
-    code, out = _run(deps, cfg.test_command, wt)
+    code, out = _run_tidy(deps, cfg.test_command, wt)
     tail = " | ".join(l for l in out.strip().splitlines()[-3:])
     if code == 0:
         return TestRun(True, tail)
@@ -362,7 +375,7 @@ def compare_coverage(deps: Deps, wt: Path):
     try:
         results = {}
         for name, where in (("branch", wt), ("base", base)):
-            _run(deps, cfg.coverage_command, where)
+            _run_tidy(deps, cfg.coverage_command, where)
             code, report = _run(deps, cfg.coverage_report, where)
             m = _TOTAL.search(report)
             files = [l.split()[0] for l in report.splitlines()[2:6] if l.strip() and not l.startswith(("-", "TOTAL"))]

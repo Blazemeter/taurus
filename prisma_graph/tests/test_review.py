@@ -309,3 +309,41 @@ def test_a_rejected_push_stops_the_run_through_recount_and_claims_nothing(repo):
     assert out["stop_reason"].startswith("push_branch failed: GitError") and "pushed" not in out
     after = state.model_copy(update=out)
     assert not after.pushed and _next_or_recount("recount")(after) == "recount"
+
+
+def test_files_the_unit_tests_leave_behind_never_block_an_accepted_change(repo):
+    """Build #17: the tests wrote under tests/resources/gatling/, and applying a review comment then
+    failed on the diff guard ("... is not a file this fix may change")."""
+    def noisy_tests(cmd, cwd):
+        res = Path(cwd) / "tests" / "resources" / "gatling"
+        res.mkdir(parents=True, exist_ok=True)
+        (res / "package.conf").write_text("written by a test\n")
+        (res / "a b *.conf").write_text("a name with a space and a glob\n")
+        (Path(cwd) / "Dockerfile").write_text((Path(cwd) / "Dockerfile").read_text() + "# touched by a test\n")
+        return 0, "OK\n"
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="requirements.txt", old="urllib3==2.9.0",
+                                     new="urllib3==2.9.0  # CVE-1"), AIMessage(content="DONE: x")]})
+    state, deps = committed_fix(repo, llm, Shell({"python3 -m nose2": noisy_tests}))
+    state = state.model_copy(update=fixing.unit_tests(state, deps))
+    assert git(state.worktree, "status", "--porcelain").strip() == ""              # the tests' writes are undone
+    out = review.apply_review(accepted(state, comment("r1", decision="change")), deps)
+    assert out["review"][0].outcome.startswith("applied") and "fix_commit" in out
+    assert "# touched by a test" not in git(state.worktree, "show", "HEAD:Dockerfile")
+
+
+def test_in_the_real_order_the_uncommitted_fix_survives_the_tests_cleanup(repo):
+    """graph.py: apply_fixes -> unit_tests -> commit_fix. The fix is not committed while the tests
+    run; their writes are undone, the fix edit is not."""
+    def noisy_tests(cmd, cwd):
+        (Path(cwd) / "requirements.txt").read_text()
+        (Path(cwd) / "left behind.txt").write_text("x\n")
+        return 0, "OK\n"
+    deps = make_deps(run=Shell({"python3 -m nose2": noisy_tests}), llm=FakeLLM())
+    deps.repo_root = repo
+    plan = PlannedFix(group="g", fix_type=FixType.PYTHON_REQUIREMENTS, package="urllib3", version="2.8.0", path="",
+                      cves=["CVE-1"], recipe=Recipe.REQUIREMENTS_PIN, target_version="2.9.0", reason="bump")
+    state = RunState(fix_plan=[plan])
+    for step in (fixing.prepare_branch, fixing.apply_fixes, fixing.unit_tests, fixing.commit_fix):
+        state = state.model_copy(update=step(state, deps))
+    assert "urllib3==2.9.0" in git(state.worktree, "show", "HEAD:requirements.txt")
+    assert git(state.worktree, "status", "--porcelain").strip() == ""

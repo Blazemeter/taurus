@@ -68,8 +68,37 @@ def create_worktree(run, repo: Path, branch: str, base: str = "origin/master") -
 
 
 def changed_files(run, worktree: Path) -> List[str]:
-    out = git(run, worktree, "status", "--porcelain", "--untracked-files=all")
-    return [line[3:].strip() for line in out.splitlines() if line.strip()]
+    """Changed and untracked paths, unquoted (NUL-separated porcelain: a space or a non-ASCII
+    name stays exact). A rename lists its new path."""
+    out = git(run, worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    entries, paths, i = out.split("\0"), [], 0
+    while i < len(entries):
+        e = entries[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        paths.append(e[3:])
+        if e[0] in "RC":
+            i += 1                  # the original path of a rename / copy follows
+    return paths
+
+
+def undo_new_changes(run, worktree: Path, before: Sequence[str]) -> List[str]:
+    """Put back every path that changed since `before` (changed_files() taken earlier): tracked
+    files to HEAD, new files removed. The unit tests write into tests/resources and leave files
+    behind; they are not the fix's, and the diff guard would refuse them. Returns the paths.
+    A path already changed before (a fix edit) is never touched, even if the run wrote to it too."""
+    new = [p for p in changed_files(run, worktree) if p not in set(before)]
+    if not new:
+        return []
+    # literal pathspecs: a name with * ? [ must never match (and reset) a fix-edited file
+    tracked = {p for p in git(run, worktree, "--literal-pathspecs", "ls-files", "-z", "--", *new).split("\0") if p}
+    if tracked:
+        git(run, worktree, "--literal-pathspecs", "checkout", "HEAD", "--", *sorted(tracked), check=False)
+    untracked = [p for p in new if p not in tracked]
+    if untracked:
+        git(run, worktree, "--literal-pathspecs", "clean", "-fq", "--", *untracked, check=False)
+    return new
 
 
 def diff(run, worktree: Path) -> str:
