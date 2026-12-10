@@ -146,6 +146,9 @@ class Classification(BaseModel):
     evidence: List[Evidence] = Field(default_factory=list)
     binaries: List[str] = Field(default_factory=list)   # OS rows: the binaries a fix must upgrade
     fixed: bool = False      # Y: a change made this run, verified gone in the branch scan (phase 6)
+    # the branch rebuild installed the fix, yet the scanner still flags the row (its data lags the
+    # distro's): not cleared by a rebuild, a Prisma suppression candidate. Label is NOT_LANDED.
+    scanner_lag: bool = False
 
 
 class Finding(BaseModel):

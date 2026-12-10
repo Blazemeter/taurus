@@ -9,7 +9,7 @@ from __future__ import annotations
 from prisma_graph.classify import table_order
 from prisma_graph.deps import Deps
 from prisma_graph.nodes import prune
-from prisma_graph.outcomes import BLOCKED, blocked_rows, fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
+from prisma_graph.outcomes import blocked_rows, fixed_how, not_landed_rows, outcomes, reason_text, rebuild_how, rebuild_rows
 from prisma_graph.state import Bucket, Label, Pending, PrKind, RunState
 
 PENDING_TEXT = {
@@ -29,6 +29,8 @@ def _fix_type_column(c) -> str:
     if c.bucket is Bucket.FIXABLE:
         if c.label is Label.REBUILD_CLEARABLE:
             return "rebuild-clearable"
+        if c.scanner_lag:
+            return "suppression candidate (fixed, scanner still flags it)"
         waiting = [p.value for p in c.pending if p in (Pending.R_GATE, Pending.NPM_LOCKFILE)]
         # not "auto-fix" until the rebuild-clearable / npm-lockfile evidence says a code change is needed
         return f"pending ({', '.join(waiting)})" if waiting else "auto-fix"
@@ -159,7 +161,8 @@ WHAT_TO_DO = {
 
 def manual_items(findings) -> list:
     """SKILL.md step 18, manual section: .NET rows no servicing SDK fixes, and the scanner's false
-    positives (suppression candidates). A subset of Z (or of the suppressed rows), never extra."""
+    positives (suppression candidates): Z rows, and fixable rows the rebuild installed at the fixed
+    version that the scanner still flags (scanner_lag)."""
     rows = _distinct(findings, lambda c: c.label is Label.DOTNET_NO_SERVICING or "suppression candidate" in c.note)
     if not rows:
         return []
@@ -167,7 +170,7 @@ def manual_items(findings) -> list:
     for f in rows[:LIST_CAP]:
         c = f.classification
         kind = "dotnet" if c.label is Label.DOTNET_NO_SERVICING else "suppression"
-        why = c.label.value if c.label else "suppression candidate"
+        why = "scanner-lag" if c.scanner_lag else c.label.value if c.label else "suppression candidate"
         cvss = "" if f.cvss is None else f"; CVSS {f.cvss:g}"
         out += [f"  {f.cve_id}; {f.severity}{cvss}; {f.package} {f.version}; {f.path}",
                 f"    why manual: {why}" + (f" - {c.note[:200]}" if c.note else ""),
@@ -228,7 +231,7 @@ def summary(state: RunState, deps: Deps) -> list:
         out.append(f"  Not fixable now - a fix exists but is blocked ({len({f.cve_id for f, _ in blocked})} CVEs):")
         for (pkg, label), rows in sorted(by_pkg.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             why = rows[0].classification.note.rsplit("plan: ", 1)[-1] if "plan: " in rows[0].classification.note \
-                else BLOCKED[Label(label)]
+                else reason_text(label)
             out.append(f"    {pkg} ({len(rows)} CVE{'s' if len(rows) > 1 else ''}, {label}): {why[:220]}")
     crit = _distinct(state.findings, lambda cl: cl.bucket is Bucket.NOT_ACTIONABLE)
     crit = [f for f in crit if f.severity == "critical"]

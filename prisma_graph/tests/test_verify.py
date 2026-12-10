@@ -6,7 +6,8 @@ import pytest
 
 from prisma_graph.classify import classify, count
 from prisma_graph.nodes import verify
-from prisma_graph.state import (AppliedFix, BranchBuild, Finding, FixType, Label, PlannedFix, Recipe, RunState,
+from prisma_graph.state import (AppliedFix, BranchBuild, Bucket, Classification, Evidence, Finding, FixType,
+                                GateResult, Label, Pending, PlannedFix, Recipe, RunState,
                                 ScanRef, ScanStatus)
 from prisma_graph.tests.fakes import FIXTURES, FakeHttp, FakeResponse, osv
 from prisma_graph.tests.helpers import make_deps
@@ -354,3 +355,85 @@ def test_the_report_shows_every_section_of_the_gate():
     assert any(l.startswith("report: decision gate: passed") for l in lines)
     assert any(l.startswith("report:   landed: urllib3 2.8.0 -> 2.9.0") for l in lines)
     assert any(l.startswith("report:   moved, reported only: PRISMA-2026-1") for l in lines)
+
+
+# ---------------------------------------------------------------- the branch rebuild settles R (build #17)
+
+def os_row(cve, pkg, ver, label, gate_verdict="rebuild-clearable", fixed=("9",), path="/var/lib/dpkg/status"):
+    """A row left to the rebuild: rebuild-clearable, or the rebuild gate was inconclusive."""
+    f = Finding(cve_id=cve, severity="medium", package=pkg, version=ver, fix_status="needed", path=path)
+    c = Classification(bucket=Bucket.FIXABLE, category="4", label=label, fix_type=FixType.OS_PACKAGE,
+                       fixed_versions=list(fixed), evidence=[Evidence(kind=Pending.R_GATE, verdict=gate_verdict,
+                                                                      detail="d")])
+    return f.model_copy(update={"classification": c})
+
+
+def settled(rows, flagged, outcome="passed"):
+    out, final = gate(fixed_state(findings=[row(), *rows]), world(console(twistcli(flagged, AFTER))))
+    assert out["gate"].outcome == outcome
+    return out, final, {f.package: f.classification for f in final.findings}
+
+
+def test_the_branch_rebuild_settles_every_row_left_to_the_rebuild():
+    """Build #17: tar was R and cups inconclusive; branch build #607 installed both fixes and
+    Prisma still flagged them. R must be 0, not 2. A row the rebuild cleared stays (or becomes) R."""
+    rows = [os_row("CVE-T", "tar", "1.35-0.4", Label.REBUILD_CLEARABLE, fixed=("1.35-0.5",)),
+            os_row("CVE-C", "cups", "2.4-7.14", Label.INCONCLUSIVE, "inconclusive", fixed=("2.4-7.16",)),
+            os_row("CVE-K", "keep", "1.0", Label.REBUILD_CLEARABLE),
+            os_row("CVE-G", "gone", "1.0", Label.INCONCLUSIVE, "inconclusive"),
+            os_row("CVE-N", "npmish", "1.0", Label.INCONCLUSIVE, "needs-fix")]       # not left by the R gate
+    flagged = [("CVE-T", "tar", "1.35-0.5", "package", "medium"), ("CVE-C", "cups", "2.4-7.16", "package", "medium"),
+               ("CVE-K", "keep", "1.0", "package", "medium"), ("CVE-N", "npmish", "1.0", "package", "medium")]
+    out, final, by = settled(rows, flagged)
+    assert by["tar"].label is Label.NOT_LANDED and by["tar"].scanner_lag
+    assert by["tar"].note.startswith("branch build #700 installed 1.35-0.5 (fixed in 1.35-0.5), but the scanner")
+    assert by["cups"].label is Label.NOT_LANDED and by["cups"].scanner_lag
+    assert by["keep"].label is Label.NOT_LANDED and not by["keep"].scanner_lag      # rebuild kept the old version
+    assert by["gone"].label is Label.REBUILD_CLEARABLE                             # the rebuild cleared it
+    assert by["gone"].evidence[-1].verdict == "rebuild-clearable"                  # the PR line shows why
+    assert by["npmish"].label is Label.INCONCLUSIVE                                # untouched
+    c = count((f, f.classification) for f in final.findings)
+    assert c.rebuild_clearable == 1
+    assert "settle_rebuild: installed but still flagged: cups, tar" in out["log"]
+
+
+def test_a_new_version_still_below_the_fix_or_with_no_known_fix_is_never_a_suppression_candidate():
+    rows = [os_row("CVE-B", "below", "1.0-1", Label.REBUILD_CLEARABLE, fixed=("1.0-5",)),
+            os_row("CVE-U", "unknown", "1.0-1", Label.REBUILD_CLEARABLE, fixed=())]
+    flagged = [("CVE-B", "below", "1.0-3", "package", "medium"), ("CVE-U", "unknown", "1.0-3", "package", "medium")]
+    _, _, by = settled(rows, flagged)
+    assert by["below"].label is Label.NOT_LANDED and not by["below"].scanner_lag
+    assert "still below the fix (1.0-5)" in by["below"].note
+    assert not by["unknown"].scanner_lag        # no fix list: the branch row's "fixed in 9" is used, 1.0-3 is below
+    pkg = rows[0].model_copy(update={"classification": rows[0].classification.model_copy(
+        update={"fix_type": FixType.NPM_DIRECT})})
+    assert verify._at_or_past_fix(pkg, "not-a-version", ["1.0"]) is None       # cannot tell: never a suppression
+
+
+def test_another_copy_of_the_cve_says_nothing_about_this_one():
+    """The bundled copy is cleared by the rebuild; the same CVE in another tool's tree stays. R stays R."""
+    rows = [os_row("CVE-M", "minimatch", "3.0", Label.REBUILD_CLEARABLE, path="/usr/lib/node_modules/npm/x")]
+    flagged = [("CVE-M", "minimatch", "3.0", "nodejs", "medium")]
+    pkgs = AFTER + [("nodejs", "minimatch", "3.0", "/usr/lib/node_modules/newman/y")]
+    out, final = gate(fixed_state(findings=[row(), *rows]), world(console(twistcli(flagged, pkgs))))
+    by = {f.package: f.classification for f in final.findings}
+    assert by["minimatch"].label is Label.REBUILD_CLEARABLE
+
+
+def test_no_promotion_to_r_when_the_gate_failed_or_this_run_edited_the_package():
+    rows = [os_row("CVE-G", "gone", "1.0", Label.INCONCLUSIVE, "inconclusive")]
+    failing = [("CVE-1", "urllib3", "2.8.0", "python", "high")]                     # the fix did not land
+    out, final = gate(fixed_state(findings=[row(), *rows]), world(console(twistcli(failing, BASE_PKGS))))
+    assert out["gate"].outcome == "failed"
+    assert {f.package: f.classification for f in final.findings}["gone"].label is Label.INCONCLUSIVE
+    # an inconclusive copy of the package this run edited: its edit, not the rebuild, cleared it
+    edited = [os_row("CVE-E", "urllib3", "2.8.0", Label.INCONCLUSIVE, "inconclusive", path=URLLIB3_PATH)]
+    _, _, by = settled(edited, [])
+    assert by["urllib3"].label is Label.INCONCLUSIVE
+
+
+def test_no_branch_scan_leaves_rebuild_rows_alone():
+    rows = [row(), os_row("CVE-T", "tar", "1.35-0.4", Label.REBUILD_CLEARABLE)]
+    state = fixed_state(findings=rows).model_copy(update={"branch_build": None})
+    findings, log = verify.settle_rebuild(state, state.findings, GateResult(outcome="passed"))
+    assert findings == state.findings and log == []
