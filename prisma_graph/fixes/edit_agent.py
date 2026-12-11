@@ -12,6 +12,8 @@ branch scan do that.
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -107,12 +109,57 @@ class AgentTools:
             return f"ERROR: {type(exc).__name__}: {exc}"[:500]
 
 
-class ReadOnlyTools:
-    """The reviewer's tools: look, never touch. Same worktree confinement as the edit agent."""
+REV = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.~^/-]{0,99}$")      # a commit, a tag, HEAD~2; never an option
+MAX_MATCHES = 100
 
-    def __init__(self, worktree: Path):
+
+class ReadOnlyTools:
+    """The reviewer's tools: look, never touch. Same worktree confinement as the edit agent.
+    The git tools run fixed read-only commands (no shell); a revision is validated, never an option."""
+
+    def __init__(self, worktree: Path, run: Callable = subprocess.run):
         self._files = AgentTools(worktree, allowed="", fetch=lambda url: "REFUSED")
         self.worktree = self._files.worktree
+        self._run = run
+
+    def _git(self, *args: str) -> str:
+        proc = self._run(["git", "--no-pager", *args], cwd=str(self.worktree), capture_output=True, text=True,
+                         timeout=60, check=False)
+        out = proc.stdout if proc.returncode == 0 else f"ERROR: {(proc.stderr or proc.stdout or '').strip()[:300]}"
+        return out[:MAX_TOOL_OUTPUT] + (f"\n[truncated: {len(out) - MAX_TOOL_OUTPUT} more characters]"
+                                        if len(out) > MAX_TOOL_OUTPUT else "")
+
+    def git_log(self, path: str = ".", max_count: int = 20) -> str:
+        try:
+            full = self._files._inside(path)
+        except PermissionError as exc:
+            return f"REFUSED: {exc}"
+        rel = full.relative_to(self.worktree).as_posix() if full != self.worktree else "."
+        n = max(1, min(int(max_count), 50))
+        return self._git("log", f"-n{n}", "--date=short", "--format=%h %ad %s", "--", rel) or "(no commits)"
+
+    def git_show(self, rev: str) -> str:
+        if not REV.match(rev or ""):
+            return "REFUSED: give a commit id, tag or HEAD~N"
+        return self._git("show", "--stat", "--patch", "--format=%h %ad%n%s%n%n%b", "--date=short", rev, "--")
+
+    def search(self, text: str, path: str = ".") -> str:
+        """Lines containing `text` (plain text, case-sensitive) in the tracked files under `path`.
+        `git grep`: tracked files only, binaries skipped, symlinks never followed out of the tree."""
+        if not text:
+            return "ERROR: give the text to search for"
+        try:
+            full = self._files._inside(path)
+        except PermissionError as exc:
+            return f"REFUSED: {exc}"
+        rel = full.relative_to(self.worktree).as_posix() if full != self.worktree else "."
+        out = self._git("grep", "-n", "-F", "-I", "--no-color", f"--max-count={MAX_MATCHES}", "-e", text, "--", rel)
+        if out.startswith("ERROR: ") and out.strip() == "ERROR:":
+            return "(no matches)"                       # git grep exits 1 with no output when nothing matches
+        lines = out.splitlines()
+        if len(lines) > MAX_MATCHES:
+            return "\n".join(lines[:MAX_MATCHES]) + f"\n[stopped at {MAX_MATCHES} matches]"
+        return out or "(no matches)"
 
     def read_file(self, path: str) -> str:
         return self._files.read_file(path)
@@ -142,7 +189,14 @@ def read_only_tools(t: ReadOnlyTools):
     return [StructuredTool.from_function(t.read_file, name="read_file",
                                          description="Read a repository file (path relative to the repo root)."),
             StructuredTool.from_function(t.list_dir, name="list_dir",
-                                         description="List a repository directory (path relative to the repo root).")]
+                                         description="List a repository directory (path relative to the repo root)."),
+            StructuredTool.from_function(t.search, name="search",
+                                         description="Find lines containing a plain text under a path (default: the "
+                                                     "whole repository)."),
+            StructuredTool.from_function(t.git_log, name="git_log",
+                                         description="The recent commits that touched a path (why a line exists)."),
+            StructuredTool.from_function(t.git_show, name="git_show",
+                                         description="One commit's message and diff, by commit id, tag or HEAD~N.")]
 
 
 def _text(content) -> str:

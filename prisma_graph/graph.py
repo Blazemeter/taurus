@@ -19,8 +19,8 @@ from langgraph.graph import END, START, StateGraph
 from prisma_graph import state as state_module
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked
-from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing,
-                                deliver, notify, plan, prune, report, review, verify)
+from prisma_graph.nodes import (acquisition, classification, evidence, evidence_runtime, evidence_ubuntu, fixing, judge,
+                                recheck, deliver, notify, plan, prune, report, review, verify)
 from prisma_graph.state import Freshness, RunState, ScanStatus
 
 REPORT = "report"
@@ -74,16 +74,29 @@ def _stop_on_error(name: str, fn):
     return run
 
 
+def _metered(deps: Deps, fn):
+    """Add the model tokens a node used to the run state (they must outlive the process: the
+    Jenkins stages are separate processes, and a run can be resumed)."""
+    def run(state: RunState) -> dict:
+        before = deps.usage.snapshot()
+        out = fn(state)
+        used = deps.usage.since(before)
+        if used and isinstance(out, dict):
+            out = {**out, "usage": used}
+        return out
+    return run
+
+
 def route_after_plan(state: RunState) -> str:
     if _stopped(state):
-        return "recount"
-    return "prepare_branch" if fixing.has_plan(state) else "recount"
+        return "pre_pr_recheck"
+    return "prepare_branch" if fixing.has_plan(state) else "pre_pr_recheck"
 
 
 def route_after_apply(state: RunState) -> str:
     if _stopped(state):
-        return "recount"
-    return "unit_tests" if fixing.any_applied(state) else "recount"
+        return "pre_pr_recheck"
+    return "unit_tests" if fixing.any_applied(state) else "pre_pr_recheck"
 
 
 DELIVERY = {"write_lesson", "decide_delivery", "prepare_delivery", "commit_delivery", "push_delivery", "create_pr"}
@@ -117,7 +130,7 @@ def _delivery_next(target: str):
 
 def _next_or_recount(target: str):
     def route(state: RunState) -> str:
-        return "recount" if _stopped(state) else target
+        return "pre_pr_recheck" if _stopped(state) else target
     return route
 
 
@@ -142,6 +155,7 @@ NODES = {
     "dotnet_servicing": evidence_runtime.dotnet_servicing,
     "npm_python_evidence": evidence.npm_python_evidence,
     "os_r_gate": evidence_ubuntu.os_r_gate,
+    "judge_rebuild": judge.judge_rebuild,
     "prune_check": prune.prune_check,
     "plan_fixes": plan.plan_fixes,
     "prepare_branch": fixing.prepare_branch,
@@ -157,6 +171,7 @@ NODES = {
     "wait_branch_build": verify.wait_branch_build,
     "branch_scan": verify.branch_scan,
     "decision_gate": verify.decision_gate,
+    "pre_pr_recheck": recheck.pre_pr_recheck,
     "recount": evidence.recount,
     "write_lesson": deliver.write_lesson,
     "decide_delivery": deliver.decide_delivery,
@@ -182,7 +197,7 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None, stop_before=None
     g = StateGraph(RunState)
     for name, fn in NODES.items():
         boundary = _delivery_error_on_error if name in DELIVERY else _stop_on_error
-        g.add_node(name, boundary(name, partial(fn, deps=deps)))
+        g.add_node(name, _metered(deps, boundary(name, partial(fn, deps=deps))))
 
     g.add_edge(START, "check_credentials")
     g.add_conditional_edges("check_credentials", _next_or_report("find_valid_scan"),
@@ -197,34 +212,36 @@ def build_graph(deps: Deps, checkpointer=None, stop_after=None, stop_before=None
     g.add_conditional_edges("identify_master_build", _next_or_report("classify_findings"),
                             ["classify_findings", NOTIFY])
     # evidence: the re-checks that can promote a row to fixable run first, the gates that
-    # judge fixable rows (rebuild-clearable or not) run after them
+    # gather the rebuild evidence for fixable rows run after them, then a model decides
+    # rebuild-clearable or not, reading lessons_learned.md
     chain = ["classify_findings", "osv_recheck", "ubuntu_feed_recheck", "nodejs_upstream", "dotnet_servicing",
-             "npm_python_evidence", "os_r_gate", "prune_check", "plan_fixes"]
+             "npm_python_evidence", "os_r_gate", "judge_rebuild", "prune_check", "plan_fixes"]
     for here, nxt in zip(chain, chain[1:]):
         g.add_conditional_edges(here, _next_or_report(nxt), [nxt, NOTIFY])
 
-    # fixing (phase 4): only when the plan has something to apply; every exit goes through recount,
+    # fixing (phase 4): only when the plan has something to apply; every exit goes through pre_pr_recheck and recount,
     # so the report's counts include what the fixing steps decided (rejected, not applied, ...)
-    g.add_conditional_edges("plan_fixes", route_after_plan, ["prepare_branch", "recount"])
-    g.add_conditional_edges("prepare_branch", _next_or_recount("apply_fixes"), ["apply_fixes", "recount"])
-    g.add_conditional_edges("apply_fixes", route_after_apply, ["unit_tests", "recount"])
-    g.add_conditional_edges("unit_tests", _next_or_recount("coverage_gate"), ["coverage_gate", "recount"])
-    g.add_conditional_edges("coverage_gate", _next_or_recount("commit_fix"), ["commit_fix", "recount"])
-    g.add_conditional_edges("commit_fix", _next_or_recount("review_fix"), ["review_fix", "recount"])
+    g.add_conditional_edges("plan_fixes", route_after_plan, ["prepare_branch", "pre_pr_recheck"])
+    g.add_conditional_edges("prepare_branch", _next_or_recount("apply_fixes"), ["apply_fixes", "pre_pr_recheck"])
+    g.add_conditional_edges("apply_fixes", route_after_apply, ["unit_tests", "pre_pr_recheck"])
+    g.add_conditional_edges("unit_tests", _next_or_recount("coverage_gate"), ["coverage_gate", "pre_pr_recheck"])
+    g.add_conditional_edges("coverage_gate", _next_or_recount("commit_fix"), ["commit_fix", "pre_pr_recheck"])
+    g.add_conditional_edges("commit_fix", _next_or_recount("review_fix"), ["review_fix", "pre_pr_recheck"])
     # review and push (phase 5)
-    g.add_conditional_edges("review_fix", _next_or_recount("triage_review"), ["triage_review", "recount"])
-    g.add_conditional_edges("triage_review", _next_or_recount("apply_review"), ["apply_review", "recount"])
-    g.add_conditional_edges("apply_review", _next_or_recount("push_branch"), ["push_branch", "recount"])
-    g.add_conditional_edges("push_branch", _next_or_recount("trigger_branch_build"), ["trigger_branch_build", "recount"])
+    g.add_conditional_edges("review_fix", _next_or_recount("triage_review"), ["triage_review", "pre_pr_recheck"])
+    g.add_conditional_edges("triage_review", _next_or_recount("apply_review"), ["apply_review", "pre_pr_recheck"])
+    g.add_conditional_edges("apply_review", _next_or_recount("push_branch"), ["push_branch", "pre_pr_recheck"])
+    g.add_conditional_edges("push_branch", _next_or_recount("trigger_branch_build"), ["trigger_branch_build", "pre_pr_recheck"])
     # verification (phase 6): only after a real push; trigger and wait are separate steps so the
     # build number is checkpointed before the long wait
     g.add_conditional_edges("trigger_branch_build", _next_or_recount("wait_branch_build"),
-                            ["wait_branch_build", "recount"])
-    g.add_conditional_edges("wait_branch_build", _next_or_recount("branch_scan"), ["branch_scan", "recount"])
-    g.add_conditional_edges("branch_scan", _next_or_recount("decision_gate"), ["decision_gate", "recount"])
-    g.add_conditional_edges("decision_gate", _next_or_recount("recount"), ["recount"])
+                            ["wait_branch_build", "pre_pr_recheck"])
+    g.add_conditional_edges("wait_branch_build", _next_or_recount("branch_scan"), ["branch_scan", "pre_pr_recheck"])
+    g.add_conditional_edges("branch_scan", _next_or_recount("decision_gate"), ["decision_gate", "pre_pr_recheck"])
+    g.add_conditional_edges("decision_gate", _next_or_recount("pre_pr_recheck"), ["pre_pr_recheck"])
     # delivery (phase 7): runs after recount on every path - a failed fix is delivered too
     # (the failed-fix route); each step stops the delivery on its own error, never the report
+    g.add_edge("pre_pr_recheck", "recount")
     g.add_edge("recount", "write_lesson")
     g.add_edge("write_lesson", "decide_delivery")
     g.add_conditional_edges("decide_delivery", lambda s: "prepare_delivery" if deliver.has_delivery(s) else NOTIFY,

@@ -24,11 +24,12 @@ FIX_POCKETS = ("security", "updates")
 
 # ---------------------------------------------------------------------------------- feed
 
-def ubuntu_feed_recheck(state: RunState, deps: Deps) -> dict:
+def ubuntu_feed_recheck(state: RunState, deps: Deps, recheck: bool = False) -> dict:
+    """`recheck`: the pre-PR re-check - a fresh cache scope, so every CVE is asked again."""
     rows = [f for f in state.findings if _waiting(f, Pending.UBUNTU_FEED)]
     if not rows:
         return {"log": ["ubuntu_feed_recheck: nothing to re-check"]}
-    scope = f"scan-{state.scan.build_number if state.scan else 'unknown'}"
+    scope = f"scan-{state.scan.build_number if state.scan else 'unknown'}" + ("-pre-pr" if recheck else "")
     feed = UbuntuFeed(deps.web, deps.scratch_dir / "ubuntu-feed-cache.json", scope,
                       workers=deps.config.evidence.ubuntu_feed_workers,
                       budget_s=deps.config.evidence.ubuntu_feed_budget_s)

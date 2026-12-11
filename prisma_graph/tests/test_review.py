@@ -1,5 +1,7 @@
 """Phase 5: review, triage, applying accepted comments, and the push (SKILL.md steps 12-13)."""
+import json
 import subprocess
+from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -40,7 +42,7 @@ def call(name, **args):
 
 
 def comment(id_, file="requirements.txt", **kw):
-    return ReviewComment(id=id_, file=file, severity="minor", issue="add a comment", **kw)
+    return ReviewComment(id=id_, file=file, **{"severity": "minor", "issue": "add a comment", "suggestion": "s", **kw})
 
 
 # ---------------------------------------------------------------- review + triage
@@ -83,9 +85,91 @@ def test_a_failed_or_unparsable_review_never_blocks_the_run(repo):
 
 def test_untriaged_comments_are_kept_never_applied(repo):
     state, deps = committed_fix(repo, FakeLLM({"triage_review": RuntimeError("down")}))
-    state = state.model_copy(update={"review": [comment("r1")]})
+    state = state.model_copy(update={"review": [comment("r1", severity="important")]})
     out = review.triage_review(state, deps)
     assert out["review"][0].decision == "keep" and "not triaged" in out["review"][0].justification
+
+
+def test_a_clean_review_is_ready_and_nothing_reaches_the_apply_step(repo):
+    """Build #17: the verdict went into a comment ("I found no blocking problems...") and triage
+    marked it "change". Now the verdict is its own field, a comment needs a concrete change,
+    and minor comments are noted, never applied."""
+    answer = {"verdict": "ready", "summary": "no blocking problems", "lesson": "",
+              "comments": [{"file": "Dockerfile", "severity": "minor", "issue": "I found no blocking problems"},
+                           {"file": "requirements.txt", "line": 3, "severity": "minor", "issue": "add a comment",
+                            "why": "readability", "suggestion": "# CVE-1"}]}
+    llm = FakeLLM({"review_fix": [AIMessage(content=json.dumps(answer))], "triage_review": RuntimeError("not asked")})
+    state, deps = committed_fix(repo, llm)
+    state = state.model_copy(update=review.review_fix(state, deps))
+    assert state.review_verdict == "ready" and [c.file for c in state.review] == ["requirements.txt"]
+    assert state.review[0].line == 3 and "verdict ready" in state.review_note
+    state = state.model_copy(update=review.triage_review(state, deps))
+    assert [(c.decision, c.justification) for c in state.review] == [("keep", "minor: noted, not applied")]
+    assert review.apply_review(state, deps)["log"] == ["apply_review: nothing to change"]
+    assert "triage_review" not in [name for name, _ in llm.calls]                  # the model was never asked
+
+
+def test_triage_by_severity_and_verdict(repo):
+    answer = {"decisions": [{"id": "r1", "decision": "change", "justification": "breaks the build"}]}
+    state, deps = committed_fix(repo, FakeLLM({"triage_review": answer}))
+    comments = [comment("r1", severity="critical", suggestion="s"), comment("r2", severity="important", suggestion="s")]
+    out = review.triage_review(state.model_copy(update={"review": comments, "review_verdict": "ready"}), deps)
+    assert [(c.id, c.decision) for c in out["review"]] == [("r1", "change"), ("r2", "keep")]
+    assert out["review"][1].justification.startswith("the reviewer's verdict is ready")
+
+
+def test_the_reviewer_can_search_and_read_git_history(repo):
+    llm = FakeLLM({"review_fix": [call("search", text="urllib3"), call("git_log", path="requirements.txt"),
+                                  call("git_show", rev="HEAD"), call("git_show", rev="--output=/tmp/x"),
+                                  AIMessage(content='{"verdict": "ready", "comments": []}')]})
+    state, deps = committed_fix(repo, llm)
+    review.review_fix(state, deps)
+    results = [m.content for m in llm.calls[-1][1] if type(m).__name__ == "ToolMessage"]
+    assert "requirements.txt:" in results[0] and "urllib3==2.9.0" in results[0]
+    assert results[1].strip() and not results[1].startswith(("ERROR", "REFUSED"))
+    assert "urllib3==2.9.0" in results[2]
+    assert results[3].startswith("REFUSED")                                       # never an option
+    assert git(state.worktree, "status", "--porcelain").strip() == ""
+
+
+def test_near_miss_answers_keep_the_review():
+    """Non-Claude models: "Ready", "with fixes", "12-14" must not lose the whole review."""
+    a = review.ReviewAnswer.model_validate({"verdict": "With fixes", "comments": [
+        {"file": "Dockerfile", "line": "12-14", "severity": "Important", "issue": "x", "suggestion": "y"},
+        {"file": "Dockerfile", "line": 0, "severity": "minor", "issue": "x", "suggestion": "y"}]})
+    assert a.verdict == "with-fixes" and [c.line for c in a.comments] == [12, None]
+    assert a.comments[0].severity == "important"
+    assert review.ReviewAnswer.model_validate({"verdict": "looks great"}).verdict is None      # inferred later
+
+
+def test_verdict_inferred_and_serious_comments_without_a_change_are_kept(repo):
+    answer = {"comments": [{"file": "Dockerfile", "severity": "critical", "issue": "|| true hides the gem install"},
+                           {"file": "Dockerfile", "severity": "minor", "issue": "nice"}]}
+    llm = FakeLLM({"review_fix": [AIMessage(content=json.dumps(answer))]})
+    state, deps = committed_fix(repo, llm)
+    state = state.model_copy(update=review.review_fix(state, deps))
+    assert state.review_verdict == "with-fixes" and [c.severity for c in state.review] == ["critical"]
+    assert "1 minor without a change dropped" in state.review_note
+    out = review.triage_review(state, deps)
+    assert out["review"][0].justification.startswith("no concrete change given")
+    assert any("CRITICAL and is not applied" in c for c in out["caveats"])
+
+
+def test_a_not_ready_verdict_is_a_caveat_even_with_no_comments(repo):
+    state, deps = committed_fix(repo, FakeLLM())
+    state = state.model_copy(update={"review_verdict": "not-ready", "review_summary": "the apt step is in the wrong stage"})
+    out = review.triage_review(state, deps)
+    assert out["caveats"] == ["the reviewer judged the fix commit not ready to merge: the apt step is in the wrong stage"]
+
+
+def test_search_never_follows_a_symlink_out_of_the_worktree(repo, tmp_path):
+    from prisma_graph.fixes.edit_agent import ReadOnlyTools
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SECRET_TOKEN=abc\n")
+    state, _ = committed_fix(repo, FakeLLM())
+    (Path(state.worktree) / "link.txt").symlink_to(secret)
+    tools = ReadOnlyTools(Path(state.worktree))
+    assert "SECRET" not in tools.search("SECRET") and tools.read_file("link.txt").startswith("REFUSED")
 
 
 # ---------------------------------------------------------------- applying accepted changes
@@ -150,7 +234,7 @@ def test_push_when_allowed(repo):
 def test_reviewer_json_survives_braces_in_its_prose(repo):
     llm = FakeLLM({"review_fix": [AIMessage(content="The ${RBENV_ROOT} step is fine; I checked {a}.\n"
                                                     '{"comments": [{"file": "./requirements.txt", "severity": "minor", '
-                                                    '"issue": "x"}]}')]})
+                                                    '"issue": "x", "suggestion": "y"}]}')]})
     state, deps = committed_fix(repo, llm)
     out = review.review_fix(state, deps)
     assert [c.file for c in out["review"]] == ["requirements.txt"]                    # also normalised
@@ -160,7 +244,7 @@ def test_reviewer_json_survives_braces_in_its_prose(repo):
 def test_a_failed_triage_is_a_caveat_and_flags_untriaged_criticals(repo):
     state, deps = committed_fix(repo, FakeLLM({"triage_review": RuntimeError("down")}))
     state = state.model_copy(update={"review": [ReviewComment(id="r1", file="Dockerfile", severity="critical",
-                                                              issue="hides failures")]})
+                                                              issue="hides failures", suggestion="drop || true")]})
     out = review.triage_review(state, deps)
     assert out["caveats"][0].startswith("review triage failed")
     assert "CRITICAL and was never triaged" in out["caveats"][1]
@@ -171,7 +255,8 @@ def test_partial_duplicate_and_unknown_triage_answers(repo):
                             {"id": "r1", "decision": "change", "justification": "dup"},
                             {"id": "r9", "decision": "change", "justification": "unknown"}]}
     state, deps = committed_fix(repo, FakeLLM({"triage_review": answer}))
-    state = state.model_copy(update={"review": [comment("r1"), comment("r2")]})
+    state = state.model_copy(update={"review": [comment("r1", severity="important"),
+                                                comment("r2", severity="important")]})
     out = review.triage_review(state, deps)
     assert [(c.id, c.decision) for c in out["review"]] == [("r1", "keep"), ("r2", "keep")]
 
@@ -223,4 +308,42 @@ def test_a_rejected_push_stops_the_run_through_recount_and_claims_nothing(repo):
     out = _stop_on_error("push_branch", partial(review.push_branch, deps=deps))(state)
     assert out["stop_reason"].startswith("push_branch failed: GitError") and "pushed" not in out
     after = state.model_copy(update=out)
-    assert not after.pushed and _next_or_recount("recount")(after) == "recount"
+    assert not after.pushed and _next_or_recount("x")(after) == "pre_pr_recheck"
+
+
+def test_files_the_unit_tests_leave_behind_never_block_an_accepted_change(repo):
+    """Build #17: the tests wrote under tests/resources/gatling/, and applying a review comment then
+    failed on the diff guard ("... is not a file this fix may change")."""
+    def noisy_tests(cmd, cwd):
+        res = Path(cwd) / "tests" / "resources" / "gatling"
+        res.mkdir(parents=True, exist_ok=True)
+        (res / "package.conf").write_text("written by a test\n")
+        (res / "a b *.conf").write_text("a name with a space and a glob\n")
+        (Path(cwd) / "Dockerfile").write_text((Path(cwd) / "Dockerfile").read_text() + "# touched by a test\n")
+        return 0, "OK\n"
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="requirements.txt", old="urllib3==2.9.0",
+                                     new="urllib3==2.9.0  # CVE-1"), AIMessage(content="DONE: x")]})
+    state, deps = committed_fix(repo, llm, Shell({"python3 -m nose2": noisy_tests}))
+    state = state.model_copy(update=fixing.unit_tests(state, deps))
+    assert git(state.worktree, "status", "--porcelain").strip() == ""              # the tests' writes are undone
+    out = review.apply_review(accepted(state, comment("r1", decision="change")), deps)
+    assert out["review"][0].outcome.startswith("applied") and "fix_commit" in out
+    assert "# touched by a test" not in git(state.worktree, "show", "HEAD:Dockerfile")
+
+
+def test_in_the_real_order_the_uncommitted_fix_survives_the_tests_cleanup(repo):
+    """graph.py: apply_fixes -> unit_tests -> commit_fix. The fix is not committed while the tests
+    run; their writes are undone, the fix edit is not."""
+    def noisy_tests(cmd, cwd):
+        (Path(cwd) / "requirements.txt").read_text()
+        (Path(cwd) / "left behind.txt").write_text("x\n")
+        return 0, "OK\n"
+    deps = make_deps(run=Shell({"python3 -m nose2": noisy_tests}), llm=FakeLLM())
+    deps.repo_root = repo
+    plan = PlannedFix(group="g", fix_type=FixType.PYTHON_REQUIREMENTS, package="urllib3", version="2.8.0", path="",
+                      cves=["CVE-1"], recipe=Recipe.REQUIREMENTS_PIN, target_version="2.9.0", reason="bump")
+    state = RunState(fix_plan=[plan])
+    for step in (fixing.prepare_branch, fixing.apply_fixes, fixing.unit_tests, fixing.commit_fix):
+        state = state.model_copy(update=step(state, deps))
+    assert "urllib3==2.9.0" in git(state.worktree, "show", "HEAD:requirements.txt")
+    assert git(state.worktree, "status", "--porcelain").strip() == ""

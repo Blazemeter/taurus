@@ -444,7 +444,7 @@ def test_full_run_amends_an_accepted_review_change_before_the_push(repo):
            'Ubuntu 24.04.5 LTS,CVE-2026-777,1,high,urllib3,2.8.0,7.5,fixed in 2.9.0,,,'
            '01-Dec-2026 10:00:00 UTC,/usr/local/lib/python3.12/dist-packages/urllib3-2.8.0.dist-info')
     http = artifacts(world(scans=[scan_build(391, "2026-12-03T23:34:12Z")]), 391, csv=f"{header}\n{row}\n")
-    review_json = ('{"comments": [{"file": "requirements.txt", "severity": "minor", '
+    review_json = ('{"comments": [{"file": "requirements.txt", "severity": "important", '
                    '"issue": "name the CVE next to the pin", "suggestion": "add a comment"}]}')
     llm = FakeLLM({
         "plan_fixes": {"decisions": [{"group": "g1", "action": "apply", "recipe": "requirements-pin",
@@ -461,7 +461,7 @@ def test_full_run_amends_an_accepted_review_change_before_the_push(repo):
     assert "urllib3==2.9.0  # CVE-2026-777" in git(wt, "show", "HEAD:requirements.txt")
     assert git(wt, "rev-list", "--count", "HEAD", "^origin/master").strip() == "1"       # amended, one commit
     assert final.stop_reason == f"dry-run: blocked git_push ({final.fix_branch} -> origin)" and not final.pushed
-    assert any(l.startswith("report:   r1 [minor] requirements.txt: change - applied") for l in final.log)
+    assert any(l.startswith("report:   r1 [important] requirements.txt: change - applied") for l in final.log)
     assert "report: push: not pushed" in final.log
 
 

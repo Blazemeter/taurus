@@ -1,15 +1,18 @@
 # Lessons learned: fixing CVEs in the Taurus Docker image
 
-Fix reasoning for `prisma_graph`'s steps that use a model: approaches that were tried and do
-not work, why, what to do instead, and the condition that lifts each deferral.
+Fix and rebuild reasoning for `prisma_graph`'s steps that use a model: approaches that were
+tried and do not work, why, what to do instead, and the condition that lifts each deferral;
+and what decides whether a rebuild clears a finding (`judge_rebuild` reads this file too).
 
 **These lessons are binding.** A step must not try a fix this file records as not working,
-unless the entry's re-check condition is met (and then it says so).
+or call a finding rebuild-clearable against an entry here, unless the entry's re-check
+condition is met (and then it says so).
 
-**What belongs here, and what does not.** Only reasoning about *how to fix* a vulnerability.
-How the run works (order of steps, classification rules, evidence tests, freshness checks)
-is code; a lesson that changes it is a code change, not an entry here. Every line must pass
-the write test: *without this line, would the next run choose a wrong fix?* Today's versions,
+**What belongs here, and what does not.** Only reasoning about *how to fix* a vulnerability,
+or *whether a rebuild clears it*. How the run works (order of steps, classification rules,
+freshness checks) is code; a broken step is a code change, not an entry here. Every line must
+pass the write test: *without this line, would the next run choose a wrong fix, or a wrong
+rebuild verdict?* Today's versions,
 which packages a scan flagged, and "still not fixed as of scan N" are status, not lessons:
 the run looks them up live. The current value attached to a re-check condition is part of
 the condition and stays. Replace an entry when it is superseded; never stack old and new.
@@ -274,6 +277,12 @@ the image entirely.
 A pinned `--only-upgrade <pkg>=<ver>` breaks the build the moment Ubuntu supersedes that
 version. Use it only to guarantee one specific version, in its own `RUN`, with a
 `# remove when …` marker; never to force something an unpinned line already covers.
+
+---
+
+## Rebuild decisions
+
+Whether a plain rebuild clears a finding (`judge_rebuild`), where the evidence alone misleads.
 
 ---
 

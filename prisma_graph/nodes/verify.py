@@ -25,15 +25,16 @@ import re
 from collections import Counter
 from typing import Dict, List, Optional, Set, Tuple
 
+from prisma_graph import classify
 from prisma_graph.clients import is_transient
 from prisma_graph.deps import Deps
-from prisma_graph.evidence import dpkg
+from prisma_graph.evidence import dpkg, versions
 from prisma_graph.evidence.npm import tool_dir_of
 from prisma_graph.evidence.pypi_osv import matching, osv_vulns
 from prisma_graph.evidence.ubuntu import FEED
 from prisma_graph.scanparse import parse_json
-from prisma_graph.state import (AppliedFix, BranchBuild, Finding, FixVerdict, GateResult, Label, NewCve, PlannedFix,
-                                Recipe, RunState)
+from prisma_graph.state import (AppliedFix, BranchBuild, Bucket, Evidence, Finding, FixType, FixVerdict, GateResult,
+                                Label, NewCve, Pending, PlannedFix, Recipe, RunState)
 
 DATA = "=====DATA"
 TOTAL = re.compile(r"Vulnerabilities found for image (\S+): total - (\d+)")
@@ -295,9 +296,108 @@ def decision_gate(state: RunState, deps: Deps) -> dict:
     else:
         gate.outcome, gate.reason = "failed", "no applied fix to verify"
         update = {"stop_reason": "decision gate failed: no applied fix to verify"}
-    update.update({"gate": gate, "findings": _mark(state, gate),
-                   "log": [f"decision_gate: {gate.outcome} - {gate.reason}; {gate.aggregate}"]})
+    findings, settled, disproved = settle_rebuild(state, _mark(state, gate), gate)
+    update.update({"gate": gate, "findings": findings, "disproved": disproved,
+                   "log": [f"decision_gate: {gate.outcome} - {gate.reason}; {gate.aggregate}"] + settled})
     return update
+
+
+def _rebuild_candidate(c) -> bool:
+    """A row whose fix was left to the rebuild: rebuild-clearable, or the rebuild gate could not decide."""
+    if c is None or c.bucket is not Bucket.FIXABLE or c.fixed:
+        return False
+    if c.label is Label.REBUILD_CLEARABLE:
+        return True
+    # the latest rebuild verdict decides: a model judgment overrides the gate's own
+    rebuild = [e for e in c.evidence if e.kind in (Pending.R_GATE, Pending.JUDGMENT)]
+    return c.label is Label.INCONCLUSIVE and bool(rebuild) and rebuild[-1].verdict == "inconclusive"
+
+
+def _branch_row(state: RunState, f: Finding) -> Optional[Finding]:
+    """The branch scan's row for this exact copy. Another copy of the same CVE and package (another
+    tool's tree) says nothing about this one, so only a scan without paths falls back to any copy."""
+    rows = [b for b in state.branch_findings if b.cve_id == f.cve_id and b.package == f.package]
+    same = next((b for b in rows if b.path == f.path), None)
+    if same is not None or any(b.path for b in rows):
+        return same
+    return rows[0] if rows else None
+
+
+def _at_or_past_fix(f: Finding, installed: str, fixed: List[str]) -> Optional[bool]:
+    """Is the installed version at or past the lowest fixed version? None when that cannot be told."""
+    cmp = dpkg.compare if f.classification.fix_type is FixType.OS_PACKAGE else versions.compare
+    try:
+        results = [cmp(installed, v) for v in fixed]
+    except Exception:  # noqa: BLE001
+        return None
+    if not results or any(r is None for r in results):
+        return None
+    return any(r >= 0 for r in results)      # several fixed versions are fixes on different release lines
+
+
+def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
+                   ) -> Tuple[List[Finding], List[str], List[str]]:
+    """The branch build IS a rebuild, so its scan settles every row left to the rebuild (SKILL.md
+    step 15: R is only what a rebuild actually clears):
+    - gone from the branch scan: rebuild-clearable. An inconclusive row is promoted only when the
+      gate passed and this run did not edit that package (else its edit, not the rebuild, cleared it);
+    - flagged at a version at or past the fix: the rebuild installed the fix but the scanner still
+      flags it: not-landed, a suppression candidate (scanner_lag), never R;
+    - flagged at the same version, below the fix, or with an unknown fix version: not-landed, it
+      needs a code change (or a human to check).
+    Returns (findings, log lines, disproved): one line per package whose rebuild conclusion the scan
+    disproved (it was rebuild-clearable or inconclusive and did not clear) - write_lesson's input."""
+    build = state.branch_build.number if state.branch_build else None
+    edited = {(a.package, p.path) for a in state.applied if a.outcome == "applied"
+              for p in state.fix_plan if p.group == a.group}
+    out, moved, disproved = [], {}, {}
+
+    def relabel(f, c, why, label, **extra):
+        moved.setdefault(why, set()).add(f.package)
+        if label is Label.NOT_LANDED:
+            judged = [e for e in c.evidence if e.kind is Pending.JUDGMENT]
+            # the model's reason and the lesson it followed, so the lesson step can correct that entry
+            how = f" (the model's call, not the evidence steps': {judged[-1].detail})" if judged else ""
+            key = (f.package, f.version, c.label.value, how, extra["text"])
+            disproved.setdefault(key, []).append(f.cve_id)
+        return c.model_copy(update={"label": label, "note": f"{extra.pop('text')}; {c.note}".rstrip("; "), **extra})
+
+    for f in findings:
+        c = f.classification
+        if build and _rebuild_candidate(c):
+            b = _branch_row(state, f)
+            where = f"branch build #{build}"
+            if b is None:
+                if c.label is Label.INCONCLUSIVE and gate.outcome == "passed" and (f.package, f.path) not in edited:
+                    text = f"{where} rebuilt the image and the scan no longer flags it"
+                    c = relabel(f, c, "now rebuild-clearable", Label.REBUILD_CLEARABLE, text=text, evidence=[
+                        *c.evidence, Evidence(kind=Pending.R_GATE, verdict="rebuild-clearable", detail=text)])
+            elif b.version == f.version:
+                c = relabel(f, c, "rebuild kept the old version", Label.NOT_LANDED,
+                            text=f"{where} rebuilt the image and still installed {b.version}: the rebuild does not "
+                                 "bring the fix in, it needs a code change")
+            else:
+                fixed = c.fixed_versions or classify.fixed_versions(b.fix_status)
+                past = _at_or_past_fix(f, b.version, fixed)
+                if past:
+                    c = relabel(f, c, "installed but still flagged", Label.NOT_LANDED, scanner_lag=True,
+                                text=f"{where} installed {b.version} (fixed in {', '.join(fixed)}), but the scanner "
+                                     "still flags it: a rebuild does not clear it (suppression candidate)")
+                elif past is None:
+                    c = relabel(f, c, "flagged at a new version, fix version unknown", Label.NOT_LANDED,
+                                text=f"{where} installed {b.version} and the scanner still flags it; the fix version "
+                                     "is unknown, so whether it is fixed needs a human")
+                else:
+                    c = relabel(f, c, "still below the fix", Label.NOT_LANDED,
+                                text=f"{where} installed {b.version}, still below the fix "
+                                     f"({', '.join(fixed)}): it needs a code change")
+            f = f.model_copy(update={"classification": c})
+        out.append(f)
+    log = [f"settle_rebuild: {why}: {', '.join(sorted(pkgs))}" for why, pkgs in moved.items()]
+    was_text = {"rebuild-clearable": "judged rebuild-clearable", "inconclusive": "the rebuild gate could not decide"}
+    facts = [f"{pkg} {ver} ({', '.join(sorted(set(cves)))}): {was_text.get(was, was)}{how}; {text}"
+             for (pkg, ver, was, how, text), cves in disproved.items()]
+    return out, log, facts
 
 
 def _baseline_also_affected(f: Finding, base_versions: List[str], deps: Deps) -> bool:
