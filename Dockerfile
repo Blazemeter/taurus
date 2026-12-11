@@ -3,10 +3,11 @@
 # A global ARG must be RE-DECLARED (bare, no default) in each stage that consumes it; a parent
 # stage's default does NOT propagate, and an undeclared ${DOTNET_SDK_VERSION} expands to the empty
 # string, which would silently turn every patch step below into a no-op. Verified both behaviours.
-ARG DOTNET_SDK_VERSION=8.0.426
+ARG DOTNET_SDK_VERSION=8.0.428
 # Minimum ASP.NET Core runtime the SDK above must bundle, asserted at build time (CVE-2026-69304;
-# 8.0.32 also ships System.Security.Cryptography.Pkcs 8.0.2 for CVE-2026-84008/70162).
-ARG DOTNET_ASPNET_MIN=8.0.32
+# 8.0.32 also ships System.Security.Cryptography.Pkcs 8.0.2 for CVE-2026-84008/70162; 8.0.33 fixes
+# CVE-2026-111497, the Brotli decoder out-of-bounds write in the runtime's bundled Brotli).
+ARG DOTNET_ASPNET_MIN=8.0.34
 
 FROM ubuntu:24.04 AS base
 
@@ -221,14 +222,16 @@ RUN apt-get update && \
 FROM system-deps AS runtimes
 
 # Install .NET SDK
-# 8.0.425 (release 8.0.31) replaces 8.0.423 (release 8.0.29), whose bundled ASP.NET Core runtime
+# 8.0.428 (release 8.0.34) replaces 8.0.426 (release 8.0.32), whose bundled runtime 8.0.32 carries the
+# vulnerable Brotli decoder (CVE-2026-111497, critical out-of-bounds write; fixed in 8.0.33).
+# 8.0.425 (release 8.0.31) replaced 8.0.423 (release 8.0.29), whose bundled ASP.NET Core runtime
 # 8.0.29 is flagged by CVE-2026-69304 (medium 5.9, fixed in 8.0.31) at /usr/share/dotnet/dotnet.
 # Bumping the SDK is the real fix -- the runtime ships inside the SDK tarball and is not separately
 # upgradable by apt or by a .deps.json patch.
 ARG DOTNET_SDK_VERSION
 ARG DOTNET_ASPNET_MIN
 RUN DOTNET_URL="https://builds.dotnet.microsoft.com/dotnet/Sdk/${DOTNET_SDK_VERSION}/dotnet-sdk-${DOTNET_SDK_VERSION}-linux-x64.tar.gz" && \
-    DOTNET_SHA512="8141d01bdc53f604aed3bb661b604707a64209f8a947cd81bf95b4f518951593d77864069191f54ea5e84362a409da6b0f69074bf893b283d7e0cf93e2bf20a8" && \
+    DOTNET_SHA512="33212bb99a2bf003973d41106c7e8fe94208a12958ff601d4a476be379403c85a7dc9183a6ec64dfb44ded7102965be09f35add1758e68e9251bae7891d7b7bf" && \
     curl -fSL --output dotnet.tar.gz "${DOTNET_URL}" && \
     echo "${DOTNET_SHA512} dotnet.tar.gz" | sha512sum -c - && \
     mkdir -p /usr/share/dotnet && \
@@ -242,7 +245,7 @@ RUN DOTNET_URL="https://builds.dotnet.microsoft.com/dotnet/Sdk/${DOTNET_SDK_VERS
         { echo "ERROR: /usr/share/dotnet/sdk/${DOTNET_SDK_VERSION} missing; the .deps.json patch steps would silently no-op" >&2; exit 1; } && \
     ASPNET="$(ls /usr/share/dotnet/shared/Microsoft.AspNetCore.App | sort -V | tail -1)" && \
     [ "$(printf '%s\n%s\n' "${DOTNET_ASPNET_MIN}" "${ASPNET}" | sort -V | head -1)" = "${DOTNET_ASPNET_MIN}" ] || \
-        { echo "ERROR: ASP.NET Core runtime ${ASPNET} < ${DOTNET_ASPNET_MIN} (CVE-2026-69304 not fixed)" >&2; exit 1; } && \
+        { echo "ERROR: ASP.NET Core runtime ${ASPNET} < ${DOTNET_ASPNET_MIN} (CVE-2026-69304 / CVE-2026-111497 not fixed)" >&2; exit 1; } && \
     echo ".NET SDK CVE check OK: sdk=${DOTNET_SDK_VERSION} aspnetcore=${ASPNET}"
 
 # Install rbenv and Ruby
