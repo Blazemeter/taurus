@@ -209,6 +209,8 @@ def summary(state: RunState, deps: Deps) -> list:
                                         if lesson and lesson.kind == "lesson" else "none this run"))
     if lesson and lesson.kind == "process":
         out.append(f"  Code change needed (not a notes entry): {lesson.summary}")
+        if lesson.new_text:
+            out.append(f"    what to change: {' '.join(lesson.new_text.split())[:400]}")
     pr = (f"PR #{state.pr_number} {state.delivery.value} {state.pr_url}" if state.pr_number
           else f"no PR ({state.delivery_reason or state.no_pr_note or state.stop_reason or 'not reached'})")
     if state.delivery and not state.pr_number:

@@ -439,3 +439,23 @@ def test_no_branch_scan_leaves_rebuild_rows_alone():
     state = fixed_state(findings=rows).model_copy(update={"branch_build": None})
     findings, log, disproved = verify.settle_rebuild(state, state.findings, GateResult(outcome="passed"))
     assert findings == state.findings and log == [] and disproved == []
+
+
+def test_a_disproved_model_call_names_the_model_and_its_lesson_for_the_lesson_step():
+    judged = os_row("CVE-J", "libj", "1.0", Label.REBUILD_CLEARABLE, "inconclusive")
+    c = judged.classification
+    judged = judged.model_copy(update={"classification": c.model_copy(update={"evidence": c.evidence + [
+        Evidence(kind=Pending.JUDGMENT, verdict="rebuild-clearable", detail="published after the push "
+                 "(lesson: libj clears on rebuild)")]})})
+    out, _, by = settled([judged], [("CVE-J", "libj", "1.0", "package", "medium")])
+    assert by["libj"].label is Label.NOT_LANDED
+    assert out["disproved"][0].startswith("libj 1.0 (CVE-J): judged rebuild-clearable (the model's call, not the "
+                                          "evidence steps': published after the push (lesson: libj clears on rebuild))")
+
+
+def test_a_model_overruling_an_inconclusive_gate_leaves_the_row_out_of_the_settle():
+    c = os_row("CVE-1", "x", "1.0", Label.INCONCLUSIVE, "inconclusive").classification
+    assert verify._rebuild_candidate(c)
+    later = c.model_copy(update={"evidence": c.evidence + [Evidence(kind=Pending.JUDGMENT, verdict="needs-fix",
+                                                                    detail="d")]})
+    assert not verify._rebuild_candidate(later)       # the plan step owns it now, not the rebuild

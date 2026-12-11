@@ -5,7 +5,8 @@ and its wait; a feed can publish a fix in between - build #7 published wrong .NE
 The rows re-checked are the not-actionable ones whose verdict came from a lookup (the Ubuntu
 feed, OSV, the Node.js upstream releases, the .NET servicing releases), not from policy
 (JMeter/Gatling, k6, distro pip, a later JDK major). Each is classified afresh and run through
-the same evidence steps as the first pass, with a fresh Ubuntu feed cache scope. A row the
+the same evidence steps as the first pass, with a fresh Ubuntu feed cache scope, and the same
+model rebuild decision (nodes/judge.py, reading lessons_learned.md). A row the
 lookups still leave not-actionable keeps its first classification. A row now fixable:
 - rebuild-clearable (the category-4 gate ran on it) -> R: merging this run's PR clears it;
 - anything else -> X - Y with the label `pre-pr-recheck` (found fixable here, not in this PR),
@@ -17,7 +18,7 @@ from typing import List
 
 from prisma_graph.classify import classify
 from prisma_graph.deps import Deps
-from prisma_graph.nodes import evidence, evidence_runtime, evidence_ubuntu
+from prisma_graph.nodes import evidence, evidence_runtime, evidence_ubuntu, judge
 from prisma_graph.outcomes import branch_copy, scanned_build
 from prisma_graph.state import Bucket, Finding, Label, Pending, RunState
 
@@ -68,6 +69,10 @@ def _recheck(state: RunState, deps: Deps) -> dict:
         caveats += [_first_pass_words(c) for c in out.get("caveats", [])]
         if "findings" in out:
             work = work.model_copy(update={"findings": out["findings"]})
+    # the rebuild decision is the model's here too, with lessons_learned.md (only the re-checked rows)
+    judged, judge_log, judge_caveats = judge.judge(work.findings, deps, state.master_build, only=chosen)
+    work = work.model_copy(update={"findings": judged})
+    caveats += ["pre-PR re-check: " + c for c in judge_caveats]
     build = scanned_build(state)
     result, now_r, now_x, held = list(state.findings), [], [], []
     for i in picked:
@@ -96,7 +101,8 @@ def _recheck(state: RunState, deps: Deps) -> dict:
            + (f" ({', '.join(sorted(set(now_x)))})" if now_x else "")
            + (f", {len(held)} held back: the branch scan still shows the old version "
               f"({', '.join(sorted(set(held)))})" if held else ""))
-    return {"findings": result, "caveats": caveats, "log": [log]}
+    return {"findings": result, "caveats": caveats,
+            "log": [f"pre_pr_recheck: {line}" for line in judge_log if "no row has" not in line] + [log]}
 
 
 def _no_pending(f: Finding) -> Finding:

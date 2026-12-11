@@ -15,7 +15,8 @@ def _queue(http, number=400, waits=0):
     return http
 
 
-NO_PLAN = FakeLLM({"plan_fixes": {"decisions": []}})     # the plan step answers nothing: rows stay inconclusive
+# the rebuild and plan steps answer nothing: the evidence steps' verdicts stand, planned rows stay inconclusive
+NO_PLAN = FakeLLM({"judge_rebuild": {"judgments": []}, "plan_fixes": {"decisions": []}})
 
 
 def test_valid_scan_is_reused_fresh_and_matched_to_its_master_build():

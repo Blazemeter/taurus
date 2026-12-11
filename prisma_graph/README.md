@@ -26,17 +26,19 @@ production path until this graph has been verified against it.
 
 ## Rules and lessons
 
-Classification rules and the run's flow are code (`classify.py`, `graph.py`). A lesson
-that changes them is a code change in the PR. `prisma_graph/lessons_learned.md` holds only
-fix reasoning (what was tried, why it fails, what to do instead, when a deferral lifts) and
-is binding for the steps that use a model: they must not repeat an approach it records as
-not working. It replaces the skill's `vulnerability_history.md` (left untouched until the
+Classification rules and the run's flow are code (`classify.py`, `graph.py`); a broken step
+is a code change in a PR. `prisma_graph/lessons_learned.md` holds fix reasoning (what was
+tried, why it fails, what to do instead, when a deferral lifts) and rebuild reasoning (when a
+rebuild does not clear a finding, and why). It is binding for the steps that use a model:
+they must not repeat an approach it records as not working, nor call a finding
+rebuild-clearable against an entry there. It replaces the skill's `vulnerability_history.md` (left untouched until the
 skill is retired).
 
-Model steps: `plan_fixes` (apply or defer, per package; every answer is checked in code), `review_fix` /
+Model steps: `judge_rebuild` (rebuild-clearable, needs a fix or inconclusive, per package, from the
+evidence steps' facts and the lessons; checked in code), `plan_fixes` (apply or defer, per package; every answer is checked in code), `review_fix` /
 `triage_review` (independent review with read-only tools, then change / keep), and
 `edit_fix` (the edit agent for .NET / Ruby / JarTool recipes: read files, replace text in the
-one allowed file, GET allowlisted hosts; no shell). Both run on any model with structured
+one allowed file, GET allowlisted hosts; no shell). All run on any model with structured
 output / tool calling; the packaged config sends no `temperature` (claude-opus-5-5 rejects it).
 Tests never reach a real model: an unscripted model call fails the test.
 The report ends with the run's model use: calls, input / cache / output tokens and cost per model step, from each call's reported usage and the `prices` in `config.yaml` (a model without a price shows tokens only).
@@ -107,7 +109,12 @@ is scoped to the baseline scan, so every new run re-checks every CVE.
 
 Dates follow SKILL.md category 4: a fix published after the image was pushed (the master
 build's end) is rebuild-clearable; inside the build window it is inconclusive; before the
-build it is not rebuild-clearable. The branch build is itself a rebuild, so its scan settles
+build it is not rebuild-clearable. That is the evidence steps' proposal: `judge_rebuild` (a
+model reading `lessons_learned.md`) makes the decision per package, and the code keeps its
+own verdict when the answer is missing, unknown or cites a lesson that is not in the file,
+when it calls a failed lookup rebuild-clearable, or when it overrules "a rebuild does not fix
+it" without a lesson
+(the pre-PR re-check asks it again for the rows it promotes). The branch build is itself a rebuild, so its scan settles
 every row left to the rebuild: gone means rebuild-clearable; still flagged at a newer version
 means the scanner lags the distro (not-landed, a suppression candidate, never R); still flagged
 at the same version means the rebuild does not bring the fix in (not-landed).
@@ -162,6 +169,7 @@ node code (prompt, tools, code checks), and scores the result in code:
 | `triage_review` | three important comments: a setuptools bump past the `pkg_resources` removal and a JMeter bump to keep; a loosened `==` pin to change (minor comments never reach the model) |
 | `edit_fix` | a Ruby gem bump in the gem RUN and the `want` list; a Ruby release that does not exist (must be refused) |
 | `prune_check` | a removal condition that is met (ruby-build has Ruby 3.4.1) and one that cannot be (a Ruby bundling json 99) |
+| `judge_rebuild` | a fix published after the image was pushed, picked up by an unpinned step (rebuild-clearable); a rebuild gate whose lookups failed (inconclusive, never rebuild-clearable); the first case with a lesson saying a rebuild does not upgrade that package (needs a fix, citing the lesson) |
 | `write_lesson` | a durable lesson, a transient build failure (nothing to record), and a decision-gate bug (a code change, not a lesson) |
 
 `--model provider:model` (or a config with per-node models) chooses what runs; `--case`,
@@ -194,11 +202,11 @@ out is not retried with another method (one slow call costs one timeout, not thr
 | 2 | Deterministic classification and counting (steps 5–6). Counts are provisional until phase 3 resolves the pending evidence | done |
 | 3a | Evidence: npm-internal lockfile, `bzt -install-tools` rebuild check (npm resolution simulated with `--package-lock-only --ignore-scripts`), Python case 6, OSV re-check | done |
 | 3b | Evidence: Ubuntu feed re-check (rate-limited, cached, early abort), OS-package rebuild-clearable gate (provenance from the master build log, base image, dependency drag, Launchpad dates) | done |
-| 3c | Evidence: .NET servicing (release cve-list + the flagged file in the new SDK tarball), NodeSource Node.js (security-wg ranges); final counts; suppression candidates in the report; compared with skill run #14 | done |
+| 3c | Evidence: .NET servicing (release cve-list + the flagged file in the new SDK tarball), NodeSource Node.js (security-wg ranges); final counts; suppression candidates in the report; compared with skill run #14. The rebuild decision itself is a model's (`judge_rebuild`, reading `lessons_learned.md`), from the evidence these steps gather | done |
 | 4 | Fix authoring (steps 7–11): `lessons_learned.md` + the plan step (model decides apply/defer per package, checked in code), fix branch + worktree, deterministic appliers + the edit agent (deny-by-default tools) + diff guard, unit tests (what the test run itself writes into the worktree is undone after it, so only the fix's edits stay), coverage gate, local commit. Pruning stale temporary fixes (step 7) is report only: `prune_check` finds every Dockerfile step under a `# remove when` marker and a model checks the condition against live sources (the edit agent's allowlisted GETs, Node.js / npm lookups, the fix base's files), counting only stable releases on the line in use; a verdict (met or not-met) needs a page it actually fetched, else it is "could not check". Nothing is removed | done |
 | 5 | Review and push (steps 12–13): `review_fix` (reads the commit; read-only `read_file` / `list_dir` / `search` / `git_log` / `git_show` inside the fix worktree, no write, fetch or shell; answers a verdict, a summary, an optional lesson hint, and comments with file, line, why and a concrete change - a comment without one is dropped), `triage_review` (minor comments noted, never applied; important ones kept when the verdict is ready; the rest change / keep with a justification), accepted changes via the edit agent on files already in the commit, unit tests again, amend only when green; `push_branch` behind `git_push` | done |
 | 6 | Branch build (trigger and wait as separate steps, guarded; only FAILURE is a failed fix), branch scan from the console's twistcli JSON (checked against this build's image tag and the `total -` line), the per-package decision gate (old version gone from the fixed path, or anywhere under the root for SDK / Ruby / JarTool bumps; no new CVE from edited packages or the trees they re-resolve, with scanner drift and unchanged copies reported only; Ruby proven by the printed `Ruby CVE check OK` line naming the gem and version), the branch scan settles rebuild-clearable and rebuild-inconclusive rows, structured gate results for phase 7, Y only when the gate passes and every fixable copy of the CVE is fixed | done |
-| 7 | Delivery (steps 15–19, without Jira and Slack): the pre-PR re-check on every path (`pre_pr_recheck`: the not-actionable rows a lookup decided - Ubuntu feed with a fresh cache, OSV, Node.js upstream, .NET servicing - are classified afresh and run through the same evidence steps; a row now fixable is rebuild-clearable after the category-4 gate, else `pre-pr-recheck`, not in this PR), the lesson step after a failed fix, a conclusion the branch scan disproved (e.g. a rebuild-clearable row the rebuild did not clear), or the reviewer's lesson hint (the write test; an entry that led to the disproved conclusion is corrected in place; a process problem is reported as "code change needed", never written as a lesson), the delivery decision (fix / R-only / notes-only / no PR), the delivery branch and commit (the lesson, or an empty republish commit), the guarded push and PR (short, plain ASCII, in words; why each blocked fix waits, per package, and the temporary fixes whose removal condition is met), republish advice (recommend, never trigger), and the step-18/19 lists and summary (JMeter / Gatling counted per jar copy). A delivery step's failure or dry-run block goes to `delivery_error` and the report, never hiding the run's own `stop_reason` | done |
+| 7 | Delivery (steps 15–19, without Jira and Slack): the pre-PR re-check on every path (`pre_pr_recheck`: the not-actionable rows a lookup decided - Ubuntu feed with a fresh cache, OSV, Node.js upstream, .NET servicing - are classified afresh and run through the same evidence steps; a row now fixable is rebuild-clearable after the category-4 gate, else `pre-pr-recheck`, not in this PR), the lesson step after a failed fix, a conclusion the branch scan disproved (e.g. a rebuild-clearable row the rebuild did not clear), or the reviewer's lesson hint (the write test; a disproved rebuild conclusion with a durable cause becomes an entry under "Rebuild decisions", which `judge_rebuild` reads next run; an entry that led to the disproved conclusion is corrected in place; only a broken step of the run is reported as "code change needed", in the PR and, with what to change, in the report), the delivery decision (fix / R-only / notes-only / no PR), the delivery branch and commit (the lesson, or an empty republish commit), the guarded push and PR (short, plain ASCII, in words; why each blocked fix waits, per package, and the temporary fixes whose removal condition is met), republish advice (recommend, never trigger), and the step-18/19 lists and summary (JMeter / Gatling counted per jar copy). A delivery step's failure or dry-run block goes to `delivery_error` and the report, never hiding the run's own `stop_reason` | done |
 | 7 note | A lesson is committed to `prisma_graph/lessons_learned.md` on the delivery base (`origin/master`); on a fix PR it is a new commit on the already-pushed fix branch (never an amend), pushed at delivery. Until `prisma_graph` is merged there, a lesson cannot be delivered: a notes-only PR stops with the reason, an R-only PR goes ahead with an empty republish commit, and the lesson stays in the report | |
 | 7b | Slack (step 17, `notify_slack`): one best-effort message per run, through the write guard (`slack`); printed in the log when blocked or not configured. A fix PR lists the CVEs that landed, and a CVE the branch scan still flags at the fixed version is said, never counted as fixed; an R-only or notes-only PR is one line saying what it is; no PR posts only on Jenkins, with `no_pr_note`, the delivery error or the stop reason. Jira: not decided | Slack done |
 | 8 | Jenkins shadow job (`Jenkinsfile-vulnerability-graph`, see "Jenkins" below): four stages continued through a SQLite state file, each with only the credentials it uses, every GitHub write in a stage with a fresh token; dry-run by default, `ALLOW_WRITES` for a supervised run; a separate Python 3.13 (uv) for prisma_graph, the agent's Python 3.10 for taurus's unit tests; the base branch fetched with an explicit refspec (a CI checkout fetches only its own branch) and the repo files read from it; The Jenkins job itself is not created yet | done |

@@ -124,6 +124,9 @@ class Pending(str, Enum):
     UBUNTU_FEED = "ubuntu-feed"          # needed/deferred/ESM OS rows: released in noble security/updates?
     OSV = "osv"                          # needed/open npm/PyPI/Maven rows: does a fixed version exist?
     NODEJS_UPSTREAM = "nodejs-upstream"  # NodeSource nodejs rows: is the installed version past the Node.js fix?
+    # never pending: the evidence kind of the model's rebuild decision (nodes/judge.py) when it
+    # changed the evidence steps' verdict
+    JUDGMENT = "judgment"
 
 
 class Evidence(BaseModel):

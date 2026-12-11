@@ -308,8 +308,9 @@ def _rebuild_candidate(c) -> bool:
         return False
     if c.label is Label.REBUILD_CLEARABLE:
         return True
-    return c.label is Label.INCONCLUSIVE and any(e.kind is Pending.R_GATE and e.verdict == "inconclusive"
-                                                 for e in c.evidence)
+    # the latest rebuild verdict decides: a model judgment overrides the gate's own
+    rebuild = [e for e in c.evidence if e.kind in (Pending.R_GATE, Pending.JUDGMENT)]
+    return c.label is Label.INCONCLUSIVE and bool(rebuild) and rebuild[-1].verdict == "inconclusive"
 
 
 def _branch_row(state: RunState, f: Finding) -> Optional[Finding]:
@@ -354,7 +355,10 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
     def relabel(f, c, why, label, **extra):
         moved.setdefault(why, set()).add(f.package)
         if label is Label.NOT_LANDED:
-            key = (f.package, f.version, c.label.value, extra["text"])
+            judged = [e for e in c.evidence if e.kind is Pending.JUDGMENT]
+            # the model's reason and the lesson it followed, so the lesson step can correct that entry
+            how = f" (the model's call, not the evidence steps': {judged[-1].detail})" if judged else ""
+            key = (f.package, f.version, c.label.value, how, extra["text"])
             disproved.setdefault(key, []).append(f.cve_id)
         return c.model_copy(update={"label": label, "note": f"{extra.pop('text')}; {c.note}".rstrip("; "), **extra})
 
@@ -391,8 +395,8 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
         out.append(f)
     log = [f"settle_rebuild: {why}: {', '.join(sorted(pkgs))}" for why, pkgs in moved.items()]
     was_text = {"rebuild-clearable": "judged rebuild-clearable", "inconclusive": "the rebuild gate could not decide"}
-    facts = [f"{pkg} {ver} ({', '.join(sorted(set(cves)))}): {was_text.get(was, was)}; {text}"
-             for (pkg, ver, was, text), cves in disproved.items()]
+    facts = [f"{pkg} {ver} ({', '.join(sorted(set(cves)))}): {was_text.get(was, was)}{how}; {text}"
+             for (pkg, ver, was, how, text), cves in disproved.items()]
     return out, log, facts
 
 

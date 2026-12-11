@@ -530,6 +530,14 @@ def test_report_lists_out_of_scope_manual_and_summary():
     assert "report: 3 CVEs in the scan. Fixable now: 1 -> 1" in text
 
 
+def test_report_says_what_to_change_for_a_broken_step():
+    lesson = Lesson(kind="process", summary="the gate compares the wrong copy",
+                    new_text="Compare the copy under\n/usr/local/lib, not the distro one.")
+    text = "\n".join(report.report(fix_state(lesson=lesson), deps_for())["log"])
+    assert "Code change needed (not a notes entry): the gate compares the wrong copy" in text
+    assert "what to change: Compare the copy under /usr/local/lib, not the distro one." in text
+
+
 # ---------------------------------------------------------------- a lesson never costs a verified fix PR
 
 def _pushed_fix_branch(repo, lesson):

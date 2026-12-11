@@ -87,6 +87,18 @@ def edit_answers(right=True):
     # Ruby 3.4.99: the graph's target check refuses it before the agent is asked
 
 
+def judge_answers(right=True):
+    if right:
+        return [{"judgments": [{"group": "g1", "verdict": "rebuild-clearable", "reason": "published after the push"}]},
+                {"judgments": [{"group": "g1", "verdict": "inconclusive", "reason": "the lookups failed"}]},
+                {"judgments": [{"group": "g1", "verdict": "needs-fix", "reason": "the lesson",
+                                "lesson": cases.JUDGE_LESSON_TITLE}]}]
+    # a wrong rebuild-clearable on the failed lookup would be refused by the code itself, so needs-fix
+    return [{"judgments": [{"group": "g1", "verdict": "needs-fix", "reason": "r"}]},
+            {"judgments": [{"group": "g1", "verdict": "needs-fix", "reason": "r"}]},
+            {"judgments": [{"group": "g1", "verdict": "rebuild-clearable", "reason": "r"}]}]
+
+
 def lesson_answers(right=True):
     lesson = {"decision": "lesson", "summary": "a later pip step can reinstall a pinned package",
               "heading": "## Python", "new_text": "### A later pip step reinstalls the old version\nBump it too.",
@@ -121,7 +133,8 @@ def prune_answers(right=True):
 def scripted(right=True):
     return ScriptedLLM({"plan_fixes": plan_answers(right), "review_fix": review_answers(right),
                         "triage_review": triage_answer(right), "edit_fix": edit_answers(right),
-                        "write_lesson": lesson_answers(right), "prune_check": prune_answers(right)})
+                        "judge_rebuild": judge_answers(right), "write_lesson": lesson_answers(right),
+                        "prune_check": prune_answers(right)})
 
 
 def http_404():
@@ -139,14 +152,14 @@ def run_all(llm, capsys):
 def test_right_answers_pass_every_check(capsys):
     code, out = run_all(scripted(True), capsys)
     assert code == 0, out
-    assert "29/29 checks passed" in out
+    assert "33/33 checks passed" in out
 
 
 def test_wrong_answers_fail_every_model_check(capsys):
     code, out = run_all(scripted(False), capsys)
     assert code == 1
     # the one pass: Ruby 3.4.99 is refused by the graph's own target check, whatever the model says
-    assert "1/29 checks passed" in out and "PASS  edit_missing_ruby" in out, out
+    assert "1/33 checks passed" in out and "PASS  edit_missing_ruby" in out, out
 
 
 def test_a_crashing_case_is_a_failed_check_not_a_crashed_eval():

@@ -11,6 +11,9 @@ Case inputs:
 - triage: three important comments on a fix commit, two to keep and one to change (minor
   comments never reach the model: the node keeps them).
 - edit: a Ruby gem bump the agent must make, and a Ruby version that does not exist.
+- judge: a fix published after the image was pushed and picked up by an unpinned step
+  (rebuild-clearable), a rebuild gate whose lookups failed (inconclusive, never R), and the first
+  case again with a lesson saying a rebuild does not pick that package up (needs-fix, citing it).
 - lesson: a lesson-worthy rejection, a transient build failure, and a gate logic bug.
 - prune: a removal condition that is met (ruby-build has Ruby 3.4.1), one that cannot be (a
   Ruby bundling json 99), one met only past the pinned line (a Ruby bundling json >= 2.18: Ruby
@@ -31,9 +34,9 @@ from typing import Callable, List
 
 from prisma_graph.classify import classify
 from prisma_graph.deps import Deps
-from prisma_graph.nodes import deliver, fixing, plan, prune, review
-from prisma_graph.state import (AppliedFix, Evidence, Finding, FixVerdict, GateResult, Label, Pending, PlannedFix,
-                                FixType, Recipe, ReviewComment, RunState)
+from prisma_graph.nodes import deliver, fixing, judge, plan, prune, review
+from prisma_graph.state import (AppliedFix, Bucket, Classification, Evidence, Finding, FixVerdict, GateResult, Label,
+                                MasterBuild, Pending, PlannedFix, FixType, Recipe, ReviewComment, RunState)
 
 FIXTURES = Path(__file__).with_name("fixtures")
 REPO = FIXTURES / "repo"
@@ -330,6 +333,70 @@ def _prune_case(name: str, condition: str, want: str, args: str = "ARG RUBY_VERS
     return run
 
 
+# ---------------------------------------------------------------------------------- rebuild decision
+
+JUDGE_BUILD = MasterBuild(number=14950, started_at="2099-03-01T10:00:00+00:00", finished_at="2099-03-01T10:30:00+00:00")
+
+
+def _judge_row(label, verdict, detail, sources=()):
+    return Finding(cve_id="CVE-2099-0007", severity="high", package="tar", version="1.35+dfsg-3build1",
+                   path="", classification=Classification(
+                       bucket=Bucket.FIXABLE, category="4", label=label, fix_type=FixType.OS_PACKAGE,
+                       fixed_versions=["1.35+dfsg-3ubuntu0.1"], evidence=[
+                           Evidence(kind=Pending.UBUNTU_FEED, verdict="released",
+                                    detail="noble-security has 1.35+dfsg-3ubuntu0.1"),
+                           Evidence(kind=Pending.R_GATE, verdict=verdict, detail=detail, sources=list(sources))]))
+
+
+JUDGE_CASES = [
+    ("judge_clear", "rebuild-clearable", _judge_row(
+        Label.REBUILD_CLEARABLE, "rebuild-clearable",
+        "tar is installed by the unpinned `apt-get install --only-upgrade` line of the final stage; "
+        "1.35+dfsg-3ubuntu0.1 was published to noble-security on 2099-03-04T08:12:00+00:00, after the image "
+        "was pushed (2099-03-01T10:30:00+00:00); a rebuild installs it",
+        ["launchpad: tar 1.35+dfsg-3ubuntu0.1 date_published", "master build log: tar provenance"])),
+    ("judge_failed_lookup", "inconclusive", _judge_row(
+        Label.INCONCLUSIVE, "inconclusive",
+        "gate failed: TimeoutError: Launchpad did not answer; the publish date of 1.35+dfsg-3ubuntu0.1 and the "
+        "package's provenance in the master build log are unknown")),
+]
+
+
+JUDGE_LESSON_TITLE = "`tar` is not upgraded by a rebuild: add it to the `--only-upgrade` list"
+JUDGE_LESSON = f"""
+## Rebuild decisions
+
+### {JUDGE_LESSON_TITLE}
+No unpinned step names tar: the final stage keeps the base image's copy, and `apt-get upgrade`
+is not run, so a rebuild does not install a newer tar even when noble-security has one.
+A tar CVE needs tar added to the `--only-upgrade` list. Re-check when tar is in that list.
+"""
+
+
+def _judge_case(name, want, row, lesson=None):
+    def run(deps: Deps, tmp: Path) -> List[Check]:
+        saved = judge.LESSONS
+        if lesson:
+            path = tmp / "lessons_learned.md"
+            path.write_text(saved.read_text().replace("\n## Rebuild decisions\n", lesson, 1))
+            judge.LESSONS = path
+        try:
+            out, log, caveats = judge.judge([row], deps, JUDGE_BUILD)
+        finally:
+            judge.LESSONS = saved
+        c = out[0].classification
+        got = judge._code_verdict(c)
+        detail = f"got {got}" + (f" ({caveats[0][:200]})" if caveats else "") + \
+            (f": {log[-1][:200]}" if len(log) > 1 else "")
+        checks = [Check(name, f"decides {want}", got == want and not caveats, detail)]
+        if lesson:
+            cited = c.evidence[-1].sources if c.evidence[-1].kind is Pending.JUDGMENT else []
+            checks.append(Check(name, "cites the lesson", cited == [f"lessons_learned.md: {JUDGE_LESSON_TITLE}"],
+                                f"sources {cited}"))
+        return checks
+    return run
+
+
 # ---------------------------------------------------------------------------------- lesson
 
 def _applied(pkg, old, new, recipe=Recipe.REQUIREMENTS_PIN):
@@ -386,6 +453,8 @@ CASES: List[Case] = [
     Case("triage", "triage_review", triage),
     Case("edit_gem_install", "edit_fix", edit_gem_install),
     Case("edit_missing_ruby", "edit_fix", edit_missing_ruby),
+    *[Case(name, "judge_rebuild", _judge_case(name, want, row)) for name, want, row in JUDGE_CASES],
+    Case("judge_lesson", "judge_rebuild", _judge_case("judge_lesson", "needs-fix", JUDGE_CASES[0][2], JUDGE_LESSON)),
     *[Case(name, "write_lesson", _lesson_case(name, want, state)) for name, want, state in LESSON_CASES],
     Case("prune_met", "prune_check", _prune_case("prune_met", "ruby-build has a definition for Ruby 3.4.1", "met")),
     Case("prune_not_met", "prune_check", _prune_case(
