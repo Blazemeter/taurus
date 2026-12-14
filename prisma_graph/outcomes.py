@@ -33,6 +33,9 @@ NOT_ACTIONABLE = {
     "ubuntu-esm": "Ubuntu Pro (ESM) only",
     "jmeter-gatling": "JMeter / Gatling bundled jars (out of scope)",
 }
+# the branch rebuild installed the fix, yet the scanner still flags it (Classification.scanner_lag)
+SCANNER_LAG = "scanner-lag"
+SCANNER_LAG_TEXT = "Installed at the fixed version, but the scanner still flags it (suppression candidates)"
 THIRD_PARTY = ("k6-internal", "distro-pip", "dotnet-no-servicing", "jdk-later-major")
 THIRD_PARTY_TEXT = "Third-party binaries (k6, distro pip, .NET, JDK)"
 
@@ -96,18 +99,27 @@ def _fixable_by_cve(state: RunState) -> Dict[str, List[Finding]]:
     return by_cve
 
 
+def reason_text(key: str) -> str:
+    """The reader's words for a blocking reason key (a BLOCKED label's value or SCANNER_LAG)."""
+    return SCANNER_LAG_TEXT if key == SCANNER_LAG else BLOCKED[Label(key)]
+
+
+def _why(f: Finding):
+    return SCANNER_LAG if f.classification.scanner_lag else f.classification.label
+
+
 def cve_outcome(rows: List[Finding]) -> str:
-    """For one CVE's fixable copies: 'fixed', 'rebuild', 'now', or the blocking label's value.
-    A CVE counts as fixed or cleared only when every open copy is; a copy left open decides."""
+    """For one CVE's fixable copies: 'fixed', 'rebuild', 'now', SCANNER_LAG, or the blocking label's
+    value. A CVE counts as fixed or cleared only when every open copy is; a copy left open decides."""
     if all(f.classification.fixed for f in rows):
         return "fixed"
-    open_labels = [f.classification.label for f in rows if not f.classification.fixed]
-    if all(label is Label.REBUILD_CLEARABLE for label in open_labels):
+    open_why = [_why(f) for f in rows if not f.classification.fixed]
+    if all(why is Label.REBUILD_CLEARABLE for why in open_why):
         return "rebuild"
-    rest = [label for label in open_labels if label is not Label.REBUILD_CLEARABLE]
-    if not all(label in BLOCKED for label in rest):
+    rest = [why for why in open_why if why is not Label.REBUILD_CLEARABLE]
+    if not all(why == SCANNER_LAG or why in BLOCKED for why in rest):
         return "now"
-    return next(label.value for label in BLOCKED if label in rest)
+    return next((label.value for label in BLOCKED if label in rest), SCANNER_LAG)
 
 
 def outcome_by_cve(state: RunState) -> Dict[str, str]:
@@ -163,6 +175,8 @@ def outcomes(state: RunState, use_scan: bool = True) -> Optional[Outcomes]:
     for label, text in BLOCKED.items():
         if tally.get(label.value):
             groups[text] = tally[label.value]
+    if tally.get(SCANNER_LAG):
+        groups[SCANNER_LAG_TEXT] = tally[SCANNER_LAG]
     for key, n in c.z_breakdown.items():
         text = NOT_ACTIONABLE.get(key, THIRD_PARTY_TEXT if key in THIRD_PARTY else key)
         groups[text] = groups.get(text, 0) + n
@@ -186,12 +200,13 @@ def _distinct(state: RunState, keep) -> List[Finding]:
 
 
 def blocked_rows(state: RunState) -> List[Tuple[Finding, str]]:
-    """(finding, label) per (CVE, package) of the CVEs not fixable now because a deferral blocks them."""
+    """(finding, reason key) per (CVE, package) of the CVEs not fixable now because a deferral blocks
+    them, or because the scanner still flags a fix the rebuild installed (SCANNER_LAG)."""
     outcome = outcome_by_cve(state)
     rows = _distinct(state, lambda f: f.classification.bucket is Bucket.FIXABLE and not f.classification.fixed
-                     and f.classification.label in BLOCKED
+                     and (f.classification.scanner_lag or f.classification.label in BLOCKED)
                      and outcome.get(f.cve_id) not in ("fixed", "rebuild", "now"))
-    return [(f, f.classification.label.value) for f in rows]
+    return [(f, SCANNER_LAG if f.classification.scanner_lag else f.classification.label.value) for f in rows]
 
 
 def not_landed_rows(state: RunState) -> List[Finding]:
@@ -199,7 +214,7 @@ def not_landed_rows(state: RunState) -> List[Finding]:
     outcome = outcome_by_cve(state)
     return _distinct(state, lambda f: outcome.get(f.cve_id) == "now" and f.classification.bucket is Bucket.FIXABLE
                      and not f.classification.fixed and f.classification.label is not Label.REBUILD_CLEARABLE
-                     and f.classification.label not in BLOCKED)
+                     and f.classification.label not in BLOCKED and not f.classification.scanner_lag)
 
 
 def rebuild_rows(state: RunState) -> List[Finding]:

@@ -105,6 +105,8 @@ class Config:
     evidence: EvidenceConfig
     fixes: FixesConfig
     verify: VerifyConfig
+    # USD per million tokens, per "provider:model": input, output, cache_read, cache_write
+    prices: Dict[str, Dict[str, float]] = field(default_factory=dict)
 
     def model_for(self, node: str) -> ModelSpec:
         """The model configured for a node, falling back to default_model."""
@@ -152,6 +154,7 @@ def load_config(path: Optional[Path] = None) -> Config:
         evidence=EvidenceConfig(**raw["evidence"]),
         fixes=FixesConfig(**raw["fixes"]),
         verify=VerifyConfig(**raw["verify"]),
+        prices={m: {k: float(v) for k, v in p.items()} for m, p in (raw.get("prices") or {}).items()},
     )
 
 

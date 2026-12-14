@@ -1,5 +1,5 @@
 """The reader-facing numbers: fixable now vs not fixable now, and only what a branch scan shows gone."""
-from prisma_graph.outcomes import fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
+from prisma_graph.outcomes import blocked_rows, fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
 from prisma_graph.state import BranchBuild, Bucket, Classification, Counts, Finding, GateResult, Label, RunState
 
 
@@ -91,3 +91,27 @@ def test_a_still_flagged_row_at_the_old_version_says_still():
 def test_one_cve_is_singular_and_no_counts_no_outcomes():
     assert outcomes(state([row("CVE-1", "x", fixed=True)])).headline().startswith("1 CVE in the scan.")
     assert outcomes(RunState()) is None
+
+
+def test_a_fix_the_rebuild_installed_but_the_scanner_still_flags_is_not_fixable_now():
+    """Build #17's tar: not R, not 'did not land' work left undone - a suppression candidate."""
+    lag = row("CVE-6", "tar", Label.NOT_LANDED)
+    lag = lag.model_copy(update={"classification": lag.classification.model_copy(update={"scanner_lag": True})})
+    s = state(FINDINGS + [lag], Z)
+    o = outcomes(s)
+    assert dict(o.not_fixable)["Installed at the fixed version, but the scanner still flags it "
+                               "(suppression candidates)"] == 1
+    assert (o.fixable_now, o.not_fixed_now) == (3, 1)               # CVE-6 is not counted as undone work
+    assert "tar" not in [f.package for f in not_landed_rows(s)]
+    assert ("tar", "scanner-lag") in [(f.package, key) for f, key in blocked_rows(s)]
+
+
+def test_mixed_copies_of_one_cve():
+    from prisma_graph.outcomes import cve_outcome
+
+    def lag(r):
+        return r.model_copy(update={"classification": r.classification.model_copy(update={"scanner_lag": True})})
+    rebuild, lagging = row("C", "a", Label.REBUILD_CLEARABLE), lag(row("C", "b", Label.NOT_LANDED))
+    assert cve_outcome([rebuild, lagging]) == "scanner-lag"            # nothing the rebuild alone clears
+    assert cve_outcome([lagging, row("C", "c", Label.MAJOR_JUMP)]) == "major-jump"
+    assert cve_outcome([lagging, row("C", "d", Label.NOT_LANDED)]) == "now"   # a real fix left to do decides

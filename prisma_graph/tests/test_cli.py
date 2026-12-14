@@ -128,7 +128,7 @@ def test_the_jenkins_stage_script_refuses_bad_input(tmp_path, stage, env, messag
 
 NOTIFY = ["--stop-before", "notify_slack"]
 STAGES = {   # the flags prisma_graph/jenkins/run-stage.sh passes
-    "fix": ["--stop-before", "push_branch", "--stop-before", "recount", *NOTIFY],
+    "fix": ["--stop-before", "push_branch", "--stop-before", "pre_pr_recheck", *NOTIFY],
     "push": ["--resume", "--stop-before", "wait_branch_build", *NOTIFY],
     "wait": ["--resume", "--stop-after", "wait_branch_build", *NOTIFY],
     "deliver": ["--resume", *NOTIFY],
@@ -148,8 +148,8 @@ def staged_run(tmp_path, monkeypatch, outcomes):
                                 lambda state, deps, _n=name: ran.append(_n) or dict(outcomes.get(_n, {})))
     monkeypatch.setattr(graph, "route_after_find_scan", lambda s: "notify_slack" if s.stop_reason else "fetch_scan")
     monkeypatch.setattr(graph, "route_after_freshness", lambda s: "identify_master_build")
-    monkeypatch.setattr(graph, "route_after_plan", lambda s: "recount" if s.stop_reason else "prepare_branch")
-    monkeypatch.setattr(graph, "route_after_apply", lambda s: "recount" if s.stop_reason else "unit_tests")
+    monkeypatch.setattr(graph, "route_after_plan", lambda s: "pre_pr_recheck" if s.stop_reason else "prepare_branch")
+    monkeypatch.setattr(graph, "route_after_apply", lambda s: "pre_pr_recheck" if s.stop_reason else "unit_tests")
     outcomes.setdefault("decide_delivery", {"delivery": PrKind.R_ONLY})
     tmp_path.mkdir(parents=True, exist_ok=True)
     state, result = tmp_path / "run.sqlite", {}
@@ -169,23 +169,23 @@ def test_the_fix_stage_never_pushes_and_the_wait_stage_never_delivers(tmp_path, 
     assert "push_branch" not in r["fix"][1] and r["fix"][1][-1] == "apply_review"
     assert r["push"][1] == ["push_branch", "trigger_branch_build"]
     assert r["wait"][1] == ["wait_branch_build"]
-    assert r["deliver"][1] == ["branch_scan", "decision_gate", "recount", *DELIVERY_STEPS]
+    assert r["deliver"][1] == ["branch_scan", "decision_gate", "pre_pr_recheck", "recount", *DELIVERY_STEPS]
     assert r["notify"][1] == ["notify_slack"]
     assert all(code == 0 for code, _ in r.values())
 
 
 def test_a_blocked_trigger_is_delivered_in_the_push_stage_and_exits_0(tmp_path, monkeypatch):
     r = staged_run(tmp_path, monkeypatch, {"trigger_branch_build": {"stop_reason": "dry-run: blocked jenkins_trigger"}})
-    assert r["push"][1] == ["push_branch", "trigger_branch_build", "recount", *DELIVERY_STEPS]
+    assert r["push"][1] == ["push_branch", "trigger_branch_build", "pre_pr_recheck", "recount", *DELIVERY_STEPS]
     assert r["wait"] == (0, []) and r["deliver"] == (0, [])
     assert r["notify"] == (0, ["notify_slack"])
 
 
 def test_a_unit_test_rejection_pauses_before_recount_and_is_delivered_with_a_fresh_token(tmp_path, monkeypatch):
     r = staged_run(tmp_path, monkeypatch, {"unit_tests": {"stop_reason": "unit tests failed", "unit_test_reject": True}})
-    assert "recount" not in r["fix"][1] and r["fix"][0] == 0
+    assert "pre_pr_recheck" not in r["fix"][1] and "recount" not in r["fix"][1] and r["fix"][0] == 0
     # the run's work ends in the push stage; its exit code comes from the stage that finishes it
-    assert r["push"] == (0, ["recount", *DELIVERY_STEPS])
+    assert r["push"] == (0, ["pre_pr_recheck", "recount", *DELIVERY_STEPS])
     assert r["wait"] == (0, []) and r["deliver"] == (0, [])
     assert r["notify"] == (EXIT_STOPPED, ["notify_slack"])
 
@@ -193,7 +193,7 @@ def test_a_unit_test_rejection_pauses_before_recount_and_is_delivered_with_a_fre
 def test_a_failed_branch_build_is_delivered_in_the_deliver_stage(tmp_path, monkeypatch):
     r = staged_run(tmp_path, monkeypatch, {"wait_branch_build": {"stop_reason": "taurus-branch-builder #9 FAILURE"}})
     assert r["wait"] == (0, ["wait_branch_build"])
-    assert r["deliver"] == (0, ["recount", *DELIVERY_STEPS])
+    assert r["deliver"] == (0, ["pre_pr_recheck", "recount", *DELIVERY_STEPS])
     assert r["notify"] == (EXIT_STOPPED, ["notify_slack"])
 
 

@@ -124,6 +124,9 @@ class Pending(str, Enum):
     UBUNTU_FEED = "ubuntu-feed"          # needed/deferred/ESM OS rows: released in noble security/updates?
     OSV = "osv"                          # needed/open npm/PyPI/Maven rows: does a fixed version exist?
     NODEJS_UPSTREAM = "nodejs-upstream"  # NodeSource nodejs rows: is the installed version past the Node.js fix?
+    # never pending: the evidence kind of the model's rebuild decision (nodes/judge.py) when it
+    # changed the evidence steps' verdict
+    JUDGMENT = "judgment"
 
 
 class Evidence(BaseModel):
@@ -146,6 +149,9 @@ class Classification(BaseModel):
     evidence: List[Evidence] = Field(default_factory=list)
     binaries: List[str] = Field(default_factory=list)   # OS rows: the binaries a fix must upgrade
     fixed: bool = False      # Y: a change made this run, verified gone in the branch scan (phase 6)
+    # the branch rebuild installed the fix, yet the scanner still flags the row (its data lags the
+    # distro's): not cleared by a rebuild, a Prisma suppression candidate. Label is NOT_LANDED.
+    scanner_lag: bool = False
 
 
 class Finding(BaseModel):
@@ -210,6 +216,8 @@ class ReviewComment(BaseModel):
     severity: Literal["critical", "important", "minor"]
     issue: str
     suggestion: str = ""
+    line: Optional[int] = None       # where in the file, when the reviewer gave it
+    why: str = ""                    # why it matters
     decision: Optional[Literal["change", "keep"]] = None
     justification: str = ""
     outcome: str = ""            # what happened when a "change" was applied
@@ -329,6 +337,9 @@ class RunState(BaseModel):
     # review and push (phase 5)
     review: List[ReviewComment] = Field(default_factory=list)
     review_note: str = ""                     # for the PR body: which reviewer ran, or why none did
+    review_verdict: str = ""                  # ready / with-fixes / not-ready, as the reviewer judged the commit
+    review_summary: str = ""                  # the reviewer's overall assessment
+    review_lesson: str = ""                   # a possible lesson the reviewer saw; write_lesson weighs it
     pushed: bool = False
 
     # delivery (phase 7)
@@ -347,6 +358,9 @@ class RunState(BaseModel):
     branch_inventory: Dict[str, List[str]] = Field(default_factory=dict)   # "name\x00version" -> paths
     ruby_check: str = ""        # the printed `Ruby CVE check OK: ...` line of the branch build, if any
     gate: Optional[GateResult] = None
+    # earlier conclusions the branch scan disproved (a rebuild-clearable row the rebuild did not
+    # clear), one line per package: write_lesson weighs them even when the gate passed
+    disproved: List[str] = Field(default_factory=list)
     prune_checks: List[PruneCheck] = Field(default_factory=list)   # report only
 
     # reporting and delivery (later phases)
@@ -364,6 +378,9 @@ class RunState(BaseModel):
 
     # things the run could not establish; they qualify every result that depends on them
     caveats: Annotated[List[str], operator.add] = Field(default_factory=list)
+
+    # model token use, one entry per node run that called a model (prisma_graph.usage)
+    usage: Annotated[List[dict], operator.add] = Field(default_factory=list)
 
     # append-only narration, one line per node event
     log: Annotated[List[str], operator.add] = Field(default_factory=list)

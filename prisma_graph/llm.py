@@ -34,13 +34,15 @@ def build_kwargs(spec: ModelSpec, env: Optional[dict] = None) -> dict:
     return kwargs
 
 
-def get_chat_model(config: Config, node: str) -> BaseChatModel:
-    """The chat model configured for `node`."""
+def get_chat_model(config: Config, node: str, callbacks: Optional[list] = None) -> BaseChatModel:
+    """The chat model configured for `node`; `callbacks` (e.g. the usage meter) ride on every call,
+    including through bind_tools and with_structured_output."""
     from langchain.chat_models import init_chat_model
 
     spec = config.model_for(node)
     provider, name = split_model(spec.model)
-    return init_chat_model(name, model_provider=provider, **build_kwargs(spec))
+    extra = {"callbacks": callbacks} if callbacks else {}
+    return init_chat_model(name, model_provider=provider, **build_kwargs(spec), **extra)
 
 
 def _json_from_text(text: str) -> dict:

@@ -19,6 +19,12 @@
 default_model: anthropic:claude-opus-5-5
 nodes: {}
 
+# USD per million tokens, for the report's cost line (a model not listed shows tokens only).
+# Anthropic first-party list prices; cache_write is the 5-minute cache write (a 1-hour write is
+# cache_write_1h, 2x input when not set).
+prices:
+  anthropic:claude-opus-5-5: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}
+
 jenkins:
   url: https://blazect-jenkins.blazemeter.com
   scan_job: prisma-cloud-ondemand-scan

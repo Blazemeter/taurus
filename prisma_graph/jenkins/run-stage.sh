@@ -2,7 +2,7 @@
 # One stage of the prisma_graph Jenkins job (Jenkinsfile-vulnerability-graph).
 #
 #   run-stage.sh fix      new run: scan, evidence, fix, unit tests, review; pauses before the push,
-#                         or before recount when the run ends without a fix to push
+#                         or before pre_pr_recheck when the run ends without a fix to push
 #   run-stage.sh push     resume: push and trigger the branch build; pauses before the wait. A run
 #                         that ended early (or whose push / trigger stopped) is delivered here
 #   run-stage.sh wait     resume: wait for the branch build (no GitHub token needed)
@@ -67,7 +67,7 @@ case "$stage" in
             ""|false) ;;
             *) echo "COMPARE must be true or false, got '$COMPARE'" >&2; exit 2 ;;
         esac
-        args+=(--stop-before push_branch --stop-before recount --stop-before notify_slack)
+        args+=(--stop-before push_branch --stop-before pre_pr_recheck --stop-before notify_slack)
         ;;
     push)
         args+=(--resume --stop-before wait_branch_build --stop-before notify_slack)

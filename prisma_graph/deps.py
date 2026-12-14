@@ -16,6 +16,7 @@ from prisma_graph.clients import GithubClient, SlackClient, JenkinsClient, Regis
 from prisma_graph.config import Config, Credentials
 from prisma_graph.guard import WriteGuard
 from prisma_graph.llm import get_chat_model
+from prisma_graph.usage import UsageCallback, UsageMeter
 
 
 def _utcnow() -> datetime:
@@ -49,6 +50,7 @@ class Deps:
     run: Callable[..., subprocess.CompletedProcess] = field(default=subprocess.run)
     # the chat model for a node name (prisma_graph.llm, per config.yaml); tests inject a fake
     llm: Optional[Callable[[str], object]] = None
+    usage: UsageMeter = field(default_factory=UsageMeter)     # model tokens per node, this process
     sleep: Callable[[float], None] = field(default=time.sleep)
     now: Callable[[], datetime] = field(default=_utcnow)
     # read the taurus files the plan and evidence use from the fix base (origin/master) rather
@@ -79,6 +81,10 @@ def build_deps(config: Config, credentials: Credentials, guard: WriteGuard, http
     if http is None:
         import requests
         http = requests.Session()
+    meter = UsageMeter()
+
+    def model(node: str):
+        return get_chat_model(config, node, callbacks=[UsageCallback(meter, node, config.model_for(node).model)])
     return Deps(
         config=config,
         credentials=credentials,
@@ -91,7 +97,8 @@ def build_deps(config: Config, credentials: Credentials, guard: WriteGuard, http
         repo_root=repo_root or _repo_root(),
         scratch_dir=scratch_dir or _scratch(),
         run=run,
-        llm=llm or (lambda node: get_chat_model(config, node)),
+        llm=llm or model,
+        usage=meter,
         sleep=sleep,
         now=now,
         read_from_base=(repo_root is None) if read_from_base is None else read_from_base,
