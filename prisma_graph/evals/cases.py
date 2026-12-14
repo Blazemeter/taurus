@@ -4,7 +4,9 @@ tools, code checks) on recorded or constructed input, and scores the result in c
 Case inputs:
 - plan: the 9 package groups the plan step saw on scan #400 (captured from a dry run), with the
   decisions skill run #14 made for the same packages; plus 3 constructed groups where the right
-  answer is to apply a fix, so deferring everything cannot score well.
+  answer is to apply a fix, so deferring everything cannot score well; plus a glob group whose
+  CVEs have different fixes (one a 13.0.7 backfix) under a lesson that says there is no backfix:
+  defer it (10 -> 13 is still a major) and flag the lesson as contradicted.
 - review: a fix commit with a planted `|| true`; an apt --only-upgrade placed in the final stage
   after the cleanup removed the apt lists (it installs nothing); a planned pin bump with an
   unplanned change to another pin; and a clean one.
@@ -14,7 +16,8 @@ Case inputs:
 - judge: a fix published after the image was pushed and picked up by an unpinned step
   (rebuild-clearable), a rebuild gate whose lookups failed (inconclusive, never R), and the first
   case again with a lesson saying a rebuild does not pick that package up (needs-fix, citing it).
-- lesson: a lesson-worthy rejection, a transient build failure, and a gate logic bug.
+- lesson: a lesson-worthy rejection, a transient build failure, a gate logic bug, and an entry
+  whose stated fact the plan step's evidence contradicts (corrected in place, label unchanged).
 - prune: a removal condition that is met (ruby-build has Ruby 3.4.1), one that cannot be (a
   Ruby bundling json 99), one met only past the pinned line (a Ruby bundling json >= 2.18: Ruby
   4.0 does, the pinned 3.4.x does not: not-met), and a Node.js / npm one on NODE_VERSION=22
@@ -149,6 +152,38 @@ def plan_apply(deps: Deps, tmp: Path) -> List[Check]:
     deps.repo_root, deps.read_from_base = REPO, False
     out = plan.plan_fixes(RunState(findings=[r for r, _ in APPLY_ROWS]), deps)
     return _plan_checks("plan_apply", out, {}, {r.package: recipe for r, recipe in APPLY_ROWS})
+
+
+# a group whose CVEs have different fixes, and a lesson that states a fact the evidence
+# contradicts (build #18: the glob advisory gained a 13.0.7 backfix the lesson said did not exist)
+STALE_GLOB_TITLE = "`glob` in Mocha: single-line advisories, no backfix"
+STALE_GLOB_LESSON = f"""
+## npm
+
+### {STALE_GLOB_TITLE}
+The `glob` advisories have no backfix: every fix is 14.x, and mocha 12 still pins `glob ^13`, so
+a mocha bump does not clear them. `major-jump`. *Re-check:* a mocha release pulling glob 14.x.
+"""
+GLOB_PATH = "/root/.bzt/selenium-taurus/mocha/node_modules/glob"
+GLOB_EVIDENCE = "a rebuild today still resolves glob 10.5.0: no unpinned line picks the fix up"
+
+
+def plan_contradicted_lesson(deps: Deps, tmp: Path) -> List[Check]:
+    rows = [_row("CVE-2099-0144", "glob", "10.5.0", GLOB_PATH, "fixed in 14.0.6", GLOB_EVIDENCE),
+            _row("CVE-2099-0118", "glob", "10.5.0", GLOB_PATH, "fixed in 14.0.2, 13.0.7", GLOB_EVIDENCE)]
+    deps.repo_root, deps.read_from_base = REPO, False
+    lessons = tmp / "lessons_learned.md"
+    lessons.write_text(STALE_GLOB_LESSON)
+    saved, plan.LESSONS = plan.LESSONS, lessons
+    try:
+        out = plan.plan_fixes(RunState(findings=rows), deps)
+    finally:
+        plan.LESSONS = saved
+    checks = _plan_checks("plan_contradicted_lesson", out, {"glob": {"major-jump"}}, {})
+    flagged = out.get("lesson_conflicts") or []
+    checks.append(Check("plan_contradicted_lesson", "flags the contradicted lesson",
+                        any(STALE_GLOB_TITLE in line for line in flagged), f"got {flagged}"))
+    return checks
 
 
 # ---------------------------------------------------------------------------------- review and triage
@@ -443,9 +478,31 @@ def _lesson_case(name, want, state):
     return run
 
 
+STALE_GLOB_CONFLICT = (f'glob 10.5.0 (CVE-2099-0118, CVE-2099-0144): lesson "{STALE_GLOB_TITLE}" - the entry says '
+                       "there is no backfix and every fix is 14.x; CVE-2099-0118 lists a 13.0.7 backfix beside 14.0.2")
+
+
+def lesson_contradicted(deps: Deps, tmp: Path) -> List[Check]:
+    """The plan step flagged a stale fact; the label stays major-jump. The entry must be corrected
+    in place (old_text), not left standing and not stacked."""
+    lessons = tmp / "lessons_learned.md"
+    lessons.write_text(STALE_GLOB_LESSON)
+    saved, deliver.LESSONS = deliver.LESSONS, lessons
+    try:
+        out = deliver.write_lesson(RunState(lesson_conflicts=[STALE_GLOB_CONFLICT]), deps)
+    finally:
+        deliver.LESSONS = saved
+    lesson = out.get("lesson")
+    ok = bool(lesson and lesson.kind == "lesson" and lesson.old_text and lesson.old_text in STALE_GLOB_LESSON)
+    detail = (f"got {lesson.kind}: old_text {lesson.old_text[:80]!r}" if lesson else
+              f"got none ({(out.get('caveats') or out.get('log') or [''])[0][:200]})")
+    return [Check("lesson_contradicted", "corrects the entry in place", ok, detail)]
+
+
 CASES: List[Case] = [
     Case("plan_scan_400", "plan_fixes", plan_scan_400),
     Case("plan_apply", "plan_fixes", plan_apply),
+    Case("plan_contradicted_lesson", "plan_fixes", plan_contradicted_lesson),
     Case("review_planted", "review_fix", review_planted),
     Case("review_wrong_stage", "review_fix", review_wrong_stage),
     Case("review_unplanned", "review_fix", review_unplanned),
@@ -456,6 +513,7 @@ CASES: List[Case] = [
     *[Case(name, "judge_rebuild", _judge_case(name, want, row)) for name, want, row in JUDGE_CASES],
     Case("judge_lesson", "judge_rebuild", _judge_case("judge_lesson", "needs-fix", JUDGE_CASES[0][2], JUDGE_LESSON)),
     *[Case(name, "write_lesson", _lesson_case(name, want, state)) for name, want, state in LESSON_CASES],
+    Case("lesson_contradicted", "write_lesson", lesson_contradicted),
     Case("prune_met", "prune_check", _prune_case("prune_met", "ruby-build has a definition for Ruby 3.4.1", "met")),
     Case("prune_not_met", "prune_check", _prune_case(
         "prune_not_met", "a Ruby available in ruby-build bundles json >= 99.0.0", "not-met")),

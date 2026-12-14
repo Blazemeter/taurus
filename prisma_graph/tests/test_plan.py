@@ -180,3 +180,82 @@ def test_structured_reports_every_failure():
 
     with pytest.raises(ValueError, match="no valid structured answer"):
         structured(Model(), Answer, [("human", "q")])
+
+
+# ---------------------------------------------------------------- build #18: per-CVE fixes, contradicted lessons
+
+MOCHA_GLOB = "/root/.bzt/selenium-taurus/mocha/node_modules/glob"
+GLOB_LESSON = "Standing deferrals (overrides would break the tool)"
+
+
+def _glob_rows():
+    """The Mocha glob rows after the evidence steps: needs-fix, nothing pending."""
+    rows = (row(MOCHA_GLOB, "glob", "10.5.0", "fixed in 14.0.6", "CVE-2026-144291"),
+            row(MOCHA_GLOB, "glob", "10.5.0", "fixed in 14.0.2, 13.0.7", "CVE-2026-118773"))
+    return tuple(r.model_copy(update={"classification": r.classification.model_copy(update={"pending": []})})
+                 for r in rows)
+
+
+def test_the_model_sees_every_cves_own_fixed_versions():
+    llm = FakeLLM({"plan_fixes": {"decisions": []}})
+    run(llm, *_glob_rows())
+    human = llm.calls[0][1][1][1]
+    assert '"cve": "CVE-2026-118773"' in human and '"13.0.7"' in human
+    assert '"cve": "CVE-2026-144291"' in human and '"14.0.6"' in human
+
+
+def test_a_target_must_reach_every_cves_fix_in_the_group():
+    from prisma_graph.nodes.plan import validate
+    a, b = (row(URLLIB3, "urllib3", "2.6.3", "fixed in 2.6.5", "CVE-A"),
+            row(URLLIB3, "urllib3", "2.6.3", "fixed in 2.6.9", "CVE-B"))
+    for order in ((a, b), (b, a)):          # the first row no longer decides
+        verdict, _, planned, note = validate(decide(action="apply", recipe="requirements-pin",
+                                                    target_version="2.6.5"), list(order))
+        assert verdict == "inconclusive" and planned is None and "for CVE-B" in note
+    verdict, _, planned, _ = validate(decide(action="apply", recipe="requirements-pin", target_version="2.6.9"), [a, b])
+    assert verdict == "apply" and planned.cves == ["CVE-A", "CVE-B"]
+
+
+def test_a_contradicted_lesson_reaches_write_lesson():
+    llm = FakeLLM({"plan_fixes": {"decisions": [{
+        "group": "g1", "action": "defer", "label": "major-jump", "reason": "10 -> 13 or 14 is a major",
+        "contradicted_lesson": f"### {GLOB_LESSON}",
+        "contradiction": "the entry says glob has no backfix; CVE-2026-118773 lists 13.0.7"}]}})
+    out, _ = run(llm, *_glob_rows())
+    [line] = out["lesson_conflicts"]
+    assert line.startswith("glob 10.5.0 (CVE-2026-118773, CVE-2026-144291): lesson")
+    assert GLOB_LESSON in line and "13.0.7" in line
+    assert any("contradicts a lesson" in l for l in out["log"])
+
+
+def test_an_unknown_contradicted_lesson_or_one_without_a_reason_is_dropped_and_logged():
+    for extra, why in (({"contradicted_lesson": "No such entry", "contradiction": "x"}, "no such entry"),
+                       ({"contradicted_lesson": GLOB_LESSON, "contradiction": "  "}, "no contradiction stated")):
+        llm = FakeLLM({"plan_fixes": {"decisions": [{"group": "g1", "action": "defer", "label": "major-jump",
+                                                     "reason": "r", **extra}]}})
+        out, _ = run(llm, *_glob_rows())
+        assert out["lesson_conflicts"] == [] and any(why in l for l in out["log"])
+
+
+def test_a_bullet_entry_of_the_real_lessons_file_can_be_named():
+    """The real file keeps glob as a bold bullet under "### Standing deferrals"; a model names the bullet."""
+    from prisma_graph.nodes.plan import lesson_titles, norm_title
+    titles = lesson_titles(LESSONS.read_text())
+    assert norm_title("**`glob` / `minimatch` in Mocha and inside npm.**") in titles
+    assert norm_title("### Standing deferrals (overrides would break the tool)") in titles
+    llm = FakeLLM({"plan_fixes": {"decisions": [{"group": "g1", "action": "defer", "label": "major-jump", "reason": "r",
+                                                 "contradicted_lesson": "glob / minimatch in Mocha and inside npm",
+                                                 "contradiction": "CVE-2026-118773 lists 13.0.7"}]}})
+    out, _ = run(llm, *_glob_rows())
+    [line] = out["lesson_conflicts"]
+    assert 'lesson "`glob` / `minimatch` in Mocha and inside npm"' in line
+
+
+def test_a_cve_whose_evidence_differs_carries_its_own():
+    a, b = _glob_rows()
+    from prisma_graph.state import Evidence, Pending
+    b = b.model_copy(update={"classification": b.classification.model_copy(update={"evidence": [
+        Evidence(kind=Pending.R_GATE, verdict="needs-fix", detail="only this CVE's resolution")]})})
+    llm = FakeLLM({"plan_fixes": {"decisions": []}})
+    run(llm, a, b)
+    assert "only this CVE's resolution" in llm.calls[0][1][1][1]

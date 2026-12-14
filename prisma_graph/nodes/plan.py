@@ -41,6 +41,10 @@ class Decision(BaseModel):
     label: Optional[str] = None
     reason: str
     lesson: Optional[str] = None
+    # a lesson whose stated facts this group's evidence contradicts: its "### " title, and what
+    # in the evidence contradicts it
+    contradicted_lesson: Optional[str] = None
+    contradiction: Optional[str] = None
 
 
 class PlanAnswer(BaseModel):
@@ -64,6 +68,14 @@ lesson's heading in `lesson`. Prefer the smallest safe change. A fix that crosse
 version, or that a lesson calls a major jump, is "defer" with "major-jump" unless a lesson
 explicitly allows it. If you are not sure, defer with "inconclusive" and explain - a wrong
 fix costs more than no fix. `reason` is one or two sentences a reviewer can check.
+
+Each CVE of a group carries its own fixed versions: read them all, they can differ (one CVE may
+have a backfix on an older line that another lacks). When the evidence contradicts a fact a
+lesson states (for example the lesson says an advisory has no backfix and a CVE here lists one),
+only that fact yields to the evidence: the lesson's other reasoning (why a fix breaks a tool, why
+it is deferred) still binds. Set `contradicted_lesson` (the entry's title: its "### " heading, or
+the bold lead of its bullet) and `contradiction` (what in the evidence contradicts it), so the
+entry gets corrected.
 
 LESSONS (lessons_learned.md):
 {lessons}
@@ -117,14 +129,28 @@ def _groups(findings: List[Finding]) -> Dict[str, List[Finding]]:
     return groups
 
 
+def _cve_rows(rows: List[Finding]) -> Dict[str, Finding]:
+    """One row per CVE of a group (the first one seen)."""
+    out: Dict[str, Finding] = {}
+    for r in rows:
+        out.setdefault(r.cve_id, r)
+    return out
+
+
 def _describe(gid: str, rows: List[Finding], deps: Deps) -> dict:
     f = rows[0]
     c = f.classification
     evidence = [f"{e.kind.value}: {e.verdict} - {e.detail}" for e in c.evidence]
+    cves = []
+    for cve, r in sorted(_cve_rows(rows).items()):
+        entry = {"cve": cve, "severity": r.severity, "fixed_versions": r.classification.fixed_versions}
+        own = [f"{e.kind.value}: {e.verdict} - {e.detail}" for e in r.classification.evidence]
+        if own != evidence:
+            entry["evidence"] = own
+        cves.append(entry)
     return {"group": gid, "package": f.package, "installed": f.version, "path": f.path, "fix_type": c.fix_type.value,
             "allowed_recipes": sorted(r.value for r in RECIPES_FOR.get(c.fix_type, set())),
-            "cves": sorted({r.cve_id for r in rows}),
-            "advisory_fixed_versions": c.fixed_versions, "severity": max((r.severity for r in rows), key=_sev),
+            "cves": cves, "severity": max((r.severity for r in rows), key=_sev),
             "evidence": evidence, "note": c.note, "repo": _repo_context(deps, c.fix_type, f.package, f.path)}
 
 
@@ -207,18 +233,73 @@ def validate(decision: Optional[Decision], rows: List[Finding], facts: Optional[
     target = (decision.target_version or "").strip()
     if not target:
         return "inconclusive", Label.INCONCLUSIVE, None, "plan step gave no target version"
+    per_cve = _cve_rows(rows)
     if (recipe is Recipe.RUBY_GEM_INSTALL and facts.gem_installs.get(f.package) == target
-            and c.fixed_versions and fixing_version(target, c.fixed_versions)):
+            and any(r.classification.fixed_versions for r in per_cve.values())
+            and all(fixing_version(target, r.classification.fixed_versions)
+                    for r in per_cve.values() if r.classification.fixed_versions)):
         # the loaded gem is already fixed; Prisma reads the stale default gemspec (lessons_learned.md)
         return ("defer", Label.RUNTIME_PATCHED, None,
                 f"{f.package} {target} is already installed by the Dockerfile's gem RUN: runtime-patched")
-    problem = _target_problem(recipe, target, f.version, c.fixed_versions, facts)
+    problem = None
+    for cve, r in sorted(per_cve.items()):     # each CVE of the group has its own fixed versions
+        problem = _target_problem(recipe, target, f.version, r.classification.fixed_versions, facts)
+        if problem:
+            problem = f"{problem} for {cve}" if len(per_cve) > 1 else problem
+            break
     if problem:
         return "inconclusive", Label.INCONCLUSIVE, None, f"plan step's {problem}"
     planned = PlannedFix(group=_group_key(f), fix_type=c.fix_type, package=f.package, version=f.version, path=f.path,
                          cves=sorted({r.cve_id for r in rows}), recipe=recipe, target_version=target,
                          reason=decision.reason, lesson=decision.lesson)
     return "apply", None, planned, decision.reason
+
+
+def norm_title(title: str) -> str:
+    """A lesson title compared loosely: no leading #, bold marks, backticks or final period; case
+    and spacing ignored."""
+    return " ".join(title.strip().lstrip("#").replace("**", "").replace("`", "").split()).rstrip(".").lower()
+
+
+BULLET_TITLE = re.compile(r"^\s*- \*\*(.+?)\*\*")
+
+
+def lesson_titles(lessons: str) -> Dict[str, str]:
+    """{normalized title: title} for every entry: a "### " heading, or a bold-led bullet inside one
+    (e.g. one standing deferral)."""
+    out = {}
+    for line in lessons.splitlines():
+        if line.startswith("### "):
+            out[norm_title(line)] = line[4:].strip()
+        else:
+            m = BULLET_TITLE.match(line)
+            if m:
+                out.setdefault(norm_title(m.group(1)), m.group(1).strip().rstrip("."))
+    return out
+
+
+def _conflicts(ids: Dict[str, str], groups: Dict[str, List[Finding]], by_group: Dict[str, Decision],
+               lessons: str) -> Tuple[List[str], List[str]]:
+    """(one line per lesson the model says the evidence contradicts - write_lesson's input, one log
+    line per flag dropped because its title is not an entry of the file or it states no contradiction)."""
+    titles = lesson_titles(lessons)
+    out, dropped = [], []
+    for gid, key in ids.items():
+        d = by_group.get(gid)
+        if d is None or not d.contradicted_lesson:
+            continue
+        f = groups[key][0]
+        title = titles.get(norm_title(d.contradicted_lesson))
+        if title is None or not (d.contradiction or "").strip():
+            why = "no such entry in lessons_learned.md" if title is None else "no contradiction stated"
+            dropped.append(f"plan_fixes: dropped a contradicted-lesson flag for {f.package} "
+                           f"({d.contradicted_lesson[:80]!r}): {why}")
+            continue
+        cves = ", ".join(sorted({r.cve_id for r in groups[key]}))
+        line = f"{f.package} {f.version} ({cves}): lesson \"{title}\" - {' '.join(d.contradiction.split())}"
+        if line not in out:
+            out.append(line)
+    return out, dropped
 
 
 def plan_fixes(state: RunState, deps: Deps) -> dict:
@@ -228,7 +309,8 @@ def plan_fixes(state: RunState, deps: Deps) -> dict:
     ids = {f"g{i + 1}": key for i, key in enumerate(groups)}
     described = [_describe(gid, groups[key], deps) for gid, key in ids.items()]
     labels = ", ".join(sorted(l.value for l in DEFER_LABELS))
-    messages = [("system", SYSTEM.format(labels=labels, lessons=LESSONS.read_text())),
+    lessons = LESSONS.read_text()        # one read: the titles checked are the ones the model saw
+    messages = [("system", SYSTEM.format(labels=labels, lessons=lessons)),
                 ("human", "Package groups:\n" + json.dumps(described, indent=1))]
     try:
         answer = structured(deps.llm(NODE), PlanAnswer, messages)
@@ -237,6 +319,7 @@ def plan_fixes(state: RunState, deps: Deps) -> dict:
     except Exception as exc:  # noqa: BLE001 - a model failure must not sink the run
         by_group, failure = {}, _err(exc)
 
+    conflicts, dropped = ([], []) if failure else _conflicts(ids, groups, by_group, lessons)
     plan, out, tally = [], [], {}
     verdicts = {}
     facts = repo_facts(deps)
@@ -261,5 +344,8 @@ def plan_fixes(state: RunState, deps: Deps) -> dict:
     log = [f"plan_fixes: {len(ids)} packages - " + ", ".join(f"{k} {v}" for k, v in sorted(tally.items()))]
     for p in plan:
         log.append(f"plan_fixes: apply {p.recipe.value} {p.package} -> {p.target_version} ({', '.join(p.cves)})")
-    return {"findings": out, "fix_plan": plan, "log": log,
+    for line in conflicts:
+        log.append(f"plan_fixes: the evidence contradicts a lesson - {line}")
+    log += dropped
+    return {"findings": out, "fix_plan": plan, "lesson_conflicts": conflicts, "log": log,
             "caveats": [f"plan step failed ({failure}); fixable packages are reported inconclusive"] if failure else []}

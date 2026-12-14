@@ -86,6 +86,19 @@ def test_a_disproved_conclusion_is_weighed_even_when_the_gate_passed():
     assert "disproved_by_the_branch_scan" in sent and "installed 1.35-0.5" in sent and "rejected_by" not in sent
 
 
+def test_a_lesson_the_evidence_contradicts_is_weighed_without_a_failed_fix():
+    """Build #18: the glob advisory gained a 13.0.7 backfix the lesson said did not exist. The
+    skill corrected its notes; the graph followed the stale lesson and learned nothing."""
+    llm = FakeLLM({"write_lesson": {"decision": "none", "why": "x"}})
+    conflict = ('glob 10.5.0 (CVE-2026-118773, CVE-2026-144291): lesson "glob / minimatch in Mocha and inside '
+                'npm" - the entry says no backfix; CVE-2026-118773 lists 13.0.7')
+    out = deliver.write_lesson(RunState(lesson_conflicts=[conflict]), deps_for(llm=llm))
+    sent = llm.calls[0][1][1][1]
+    assert "lessons_contradicted_by_the_evidence" in sent and "13.0.7" in sent and "rejected_by" not in sent
+    # left uncorrected, it reaches the report as a caveat
+    assert "lesson" not in out and "not corrected this run" in out["caveats"][0] and "13.0.7" in out["caveats"][0]
+
+
 def test_a_reviewer_hint_reaches_the_lesson_step():
     llm = FakeLLM({"write_lesson": {"decision": "none", "why": "already recorded"}})
     out = deliver.write_lesson(RunState(gate=passed_gate(), review_lesson="the fix follows the mirror case"),
