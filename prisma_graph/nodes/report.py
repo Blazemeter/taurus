@@ -256,20 +256,26 @@ def summary(state: RunState, deps: Deps) -> list:
     out.append(f"  Slack: {state.slack_note or 'not reached'}")
     if state.republish_note:
         out.append(f"  Republish: {state.republish_note}")
-    out.append("  Next steps:")
+    steps = []
     if state.delivery is PrKind.FIX and state.pr_number:
-        out.append(f"    1. Review and merge PR #{state.pr_number} (verified by branch build #{b.number})")
+        steps.append(f"Review and merge PR #{state.pr_number} (verified by branch build #{b.number})")
     elif state.delivery is PrKind.R_ONLY and state.pr_number:
-        out.append(f"    1. Merge PR #{state.pr_number}: it republishes unstable, which is expected to clear "
-                   f"the {c.rebuild_clearable} rebuild-clearable findings")
+        steps.append(f"Merge PR #{state.pr_number}: it republishes unstable, which is expected to clear "
+                     f"the {c.rebuild_clearable} rebuild-clearable findings")
     elif state.delivery is PrKind.NOTES_ONLY and state.pr_number:
-        out.append(f"    1. Merging PR #{state.pr_number} records the lesson; it fixes nothing and clears nothing")
-    if state.gate and state.gate.outcome == "failed" and state.fix_branch:
-        out.append(f"    -  No fix PR: the fix branch {state.fix_branch} stays pushed and unmerged for a human"
-                   + (" (the PR above carries the lesson and does not supersede it)" if state.pr_number else ""))
-    out.append("    2. After a merge, re-run the scan to confirm the unstable image")
+        steps.append(f"Merging PR #{state.pr_number} records the lesson; it fixes nothing and clears nothing")
+    if state.pr_number:
+        steps.append("After a merge, re-run the scan to confirm the unstable image")
     if missed or any(f.classification and f.classification.label is Label.DOTNET_NO_SERVICING for f in state.findings):
-        out.append("    3. Address the manual-intervention items and the fixable ones that did not land")
+        steps.append("Address the manual-intervention items and the fixable ones that did not land")
+    no_fix_pr = state.gate and state.gate.outcome == "failed" and state.fix_branch
+    if steps or no_fix_pr:
+        out.append("  Next steps:")
+        if no_fix_pr:
+            out.append(f"    -  No fix PR: the fix branch {state.fix_branch} stays pushed and unmerged for a human"
+                       + (" (the PR below carries the lesson and does not supersede it)"
+                          if state.pr_number and (state.delivery is PrKind.NOTES_ONLY or state.lesson) else ""))
+        out += [f"    {i}. {step}" for i, step in enumerate(steps, 1)]
     return out
 
 

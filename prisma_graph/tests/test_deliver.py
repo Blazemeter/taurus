@@ -634,3 +634,34 @@ def test_every_blocked_package_is_named_and_evidence_gives_the_reason_without_a_
     assert cell.startswith("tar (3): npm 11.21.3 still bundles tar; glob (1): npm bundles glob;")
     assert cell.endswith("undici (1); zlib (1)")                   # reasons capped, names never
     assert deliver._cut("one two three four", 9) == "one two..."
+
+
+def _steps(state):
+    import re
+    lines = [l[len("report: "):] for l in report.report(state, deps_for())["log"]]
+    if "  Next steps:" not in lines:
+        return None
+    block = lines[lines.index("  Next steps:") + 1:]
+    return [l.strip() for l in block if re.match(r"\s+(\d+\.|-) ", l)]
+
+
+def test_next_steps_are_numbered_from_one_and_need_a_pr_to_mention_a_merge():
+    """Build #18: with no PR the report listed only '2. After a merge, re-run the scan'."""
+    import re
+    assert _steps(fix_state(delivery=None, gate=None, pr_number=None, findings=[], counts=counts())) is None
+    steps = _steps(fix_state(pr_number=42))
+    assert [int(re.match(r"(\d+)\.", s).group(1)) for s in steps] == [1, 2]
+    assert steps[0].startswith("1. Review and merge PR #42") and steps[1].startswith("2. After a merge")
+    # a failed gate with no PR: the bullet only, no numbered step
+    [only] = _steps(fix_state(delivery=None, gate=failed_gate(), pr_number=None, findings=[]))
+    assert only.startswith("-  No fix PR") and "PR below" not in only
+    # manual items with no PR: they are step 1, not 3
+    dotnet = finding("CVE-9", label=Label.DOTNET_NO_SERVICING, bucket=Bucket.NOT_ACTIONABLE, pkg="pkcs")
+    assert _steps(fix_state(delivery=None, gate=None, pr_number=None, findings=[dotnet]))[0].startswith("1. Address")
+    # a failed gate with a lesson PR: the bullet sits right above the PR's step 1
+    lesson_pr = _steps(fix_state(gate=failed_gate(), delivery=PrKind.NOTES_ONLY, pr_number=7))
+    assert lesson_pr[0].startswith("-  No fix PR") and "the PR below carries the lesson" in lesson_pr[0]
+    assert lesson_pr[1].startswith("1. Merging PR #7")
+    # an R-only PR without a lesson does not claim to carry one
+    r_only = _steps(fix_state(gate=failed_gate(), delivery=PrKind.R_ONLY, pr_number=8))
+    assert "carries the lesson" not in r_only[0] and r_only[1].startswith("1. Merge PR #8")
