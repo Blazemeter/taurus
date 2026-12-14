@@ -5,7 +5,8 @@ and its wait; a feed can publish a fix in between - build #7 published wrong .NE
 The rows re-checked are the not-actionable ones whose verdict came from a lookup (the Ubuntu
 feed, OSV, the Node.js upstream releases, the .NET servicing releases), not from policy
 (JMeter/Gatling, k6, distro pip, a later JDK major). Each is classified afresh and run through
-the same evidence steps as the first pass, with a fresh Ubuntu feed cache scope, and the same
+the same evidence steps as the first pass (the Ubuntu feed reuses only answers from the last
+30 minutes, `ubuntu_feed_recheck_max_age_s`), and the same
 model rebuild decision (nodes/judge.py, reading lessons_learned.md). A row the
 lookups still leave not-actionable keeps its first classification. A row now fixable:
 - rebuild-clearable (the category-4 gate ran on it) -> R: merging this run's PR clears it;

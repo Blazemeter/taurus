@@ -25,15 +25,20 @@ FIX_POCKETS = ("security", "updates")
 # ---------------------------------------------------------------------------------- feed
 
 def ubuntu_feed_recheck(state: RunState, deps: Deps, recheck: bool = False) -> dict:
-    """`recheck`: the pre-PR re-check - a fresh cache scope, so every CVE is asked again."""
+    """`recheck`: the pre-PR re-check. It reads the first pass's cache but reuses only answers younger
+    than `ubuntu_feed_recheck_max_age_s`: a feed can publish a fix while the run fixes and builds,
+    and a run that ended early (nothing to fix) should not spend another full budget re-asking what
+    it asked minutes ago - only the older and the unresolved CVEs are asked again."""
     rows = [f for f in state.findings if _waiting(f, Pending.UBUNTU_FEED)]
     if not rows:
         return {"log": ["ubuntu_feed_recheck: nothing to re-check"]}
-    scope = f"scan-{state.scan.build_number if state.scan else 'unknown'}" + ("-pre-pr" if recheck else "")
+    scope = f"scan-{state.scan.build_number if state.scan else 'unknown'}"
+    ev = deps.config.evidence
+    age = {"max_age_s": ev.ubuntu_feed_recheck_max_age_s} if recheck else {}
     feed = UbuntuFeed(deps.web, deps.scratch_dir / "ubuntu-feed-cache.json", scope,
-                      workers=deps.config.evidence.ubuntu_feed_workers,
-                      budget_s=deps.config.evidence.ubuntu_feed_budget_s)
+                      workers=ev.ubuntu_feed_workers, budget_s=ev.ubuntu_feed_budget_s, **age)
     statuses, unresolved, note = feed.statuses([f.cve_id for f in rows])
+    reused = feed.reused
     out, promoted, patched, inconclusive = [], 0, 0, 0
     for f in state.findings:
         if not _waiting(f, Pending.UBUNTU_FEED):
@@ -81,8 +86,10 @@ def ubuntu_feed_recheck(state: RunState, deps: Deps, recheck: bool = False) -> d
         caveats.append(f"Ubuntu feed: {len(set(unresolved))} CVEs could not be resolved ({note}); their rows are "
                        "counted as Prisma reports them and are INCONCLUSIVE, not proven unfixable")
     return {"findings": out, "caveats": caveats,
-            "log": [f"ubuntu_feed_recheck: {len(set(f.cve_id for f in rows))} CVEs, {promoted} rows now fixable, "
-                    f"{patched} already patched (false positives), {inconclusive} inconclusive"]}
+            "log": [f"ubuntu_feed_recheck: {len(set(f.cve_id for f in rows))} CVEs"
+                    + (f" ({reused} reused from the cache, under 30 min old)" if recheck and reused else "")
+                    + f", {promoted} rows now fixable, {patched} already patched (false positives), "
+                    f"{inconclusive} inconclusive"]}
 
 
 # ---------------------------------------------------------------------------------- OS R gate

@@ -64,6 +64,9 @@ class EvidenceConfig:
     npm_simulation_timeout_s: int
     ubuntu_feed_workers: int            # concurrent feed lookups (the feed rate-limits; SKILL.md says ~4)
     ubuntu_feed_budget_s: int           # end the feed pass after this long; the rest is INCONCLUSIVE
+    # the pre-PR re-check reuses a first-pass answer younger than this and asks again only older
+    # and unresolved CVEs (a run with a branch build is past it, so every CVE is asked again)
+    ubuntu_feed_recheck_max_age_s: int = 1800
 
 
 @dataclass(frozen=True)
