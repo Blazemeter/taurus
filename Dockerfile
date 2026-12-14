@@ -62,8 +62,11 @@ RUN apt-get update && \
 # Add NodeSource repository
 RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION}.x | bash -
 # Install Node.js
-# TODO: remove upgrade of npm to npm@11 when version in /usr/lib/node_modules/npm/node_modules/glob/package.json of npm included in nodejs
-# is >= 10.5.0 (or >= 11.1.0)
+# npm@11 replaces the npm that Node.js ships (10.x on NODE_VERSION 22), which bundles older undici,
+# brace-expansion and ip-address with known CVEs that the latest npm 11.x has fixed; it also picks up
+# the newest 11.x on every build.
+# TODO: remove the npm@11 upgrade when the npm shipped by the newest Node.js release of the NODE_VERSION
+# major bundles undici, brace-expansion and ip-address no older than the latest npm 11.x does.
 RUN apt-get update && \
     apt-get install -y nodejs && \
     npm i -g npm@11 && \
