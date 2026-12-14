@@ -191,12 +191,14 @@ today's resolution picks.
   clearing it means a mocha 11→12 bump (changes the runner customers' Mocha scenarios use,
   touches `bzt/modules/javascript.py` and its coverage) for a low. `major-jump`.
   *Re-check:* mocha 12 adopted for its own reasons, or a diff ≥ 8.0.3 backfix in mocha 11.x.
-- **`glob` / `minimatch` in Mocha and inside npm.** Single-line advisories with no backfix
-  (`glob` fixed in 14.0.2, `minimatch` in 11.0.1), and mocha 12 still pins `glob ^13` /
-  `minimatch ^10.2.2` inside the vulnerable ranges: a mocha 11→12 bump does not clear them
-  (unlike `diff`). The latest npm 11.x bundles the same vulnerable versions. `major-jump` for
-  the Mocha copy, `upstream-not-bundled` for npm's. *Re-check:* a mocha release pulling
-  `glob` ≥ 14.0.2 / `minimatch` ≥ 11.0.1, or an npm 11.x release bundling them.
+- **`glob` / `minimatch` in Mocha and inside npm.** The `minimatch` advisories have no
+  backfix (fixed in 11.0.1 and 11.0.8), and mocha 12's `minimatch ^10.2.2` sits inside both:
+  a mocha 11→12 bump does not clear them. `glob` differs per CVE: CVE-2026-118773 has a 13.0.7
+  backfix beside 14.0.2, while CVE-2026-144291 and CVE-2026-137196 are fixed only in 14.0.6.
+  So mocha 12's `glob ^13`, or an npm bundling glob ≥ 13.0.7, clears CVE-2026-118773 alone; the
+  other two still need 14.x, which neither reaches. The Mocha copy (glob 10.x) is `major-jump`
+  either way (10→13 or 10→14); npm's copies are `upstream-not-bundled`. *Re-check:* a mocha
+  release pulling `glob` ≥ 14.0.6 / `minimatch` ≥ 11.0.8, or an npm 11.x release bundling them.
 - **`brace-expansion` 2.x in Mocha.** The only fix is a 2→5 major; 2.1.4 is already the 2.x
   maintenance tip. Not worth an override for a CVSS-0 low: `low-value`. *Re-check:* a 2.x
   backfix in the advisory, or a Mocha whose `minimatch` pulls ≥ 5.0.8.

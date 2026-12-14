@@ -56,6 +56,7 @@ evidence:
   npm_simulation_timeout_s: 300
   ubuntu_feed_workers: 4
   ubuntu_feed_budget_s: 600
+  ubuntu_feed_recheck_max_age_s: 1800
 
 fixes:
   branch_prefix: CVE-fixes

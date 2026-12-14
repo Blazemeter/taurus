@@ -21,7 +21,7 @@ from pydantic import BaseModel, field_validator
 from prisma_graph.deps import Deps
 from prisma_graph.llm import structured
 from prisma_graph.nodes.evidence import _err
-from prisma_graph.nodes.plan import LESSONS
+from prisma_graph.nodes.plan import LESSONS, lesson_titles, norm_title
 from prisma_graph.state import Bucket, Evidence, Finding, FixType, Label, MasterBuild, Pending, RunState
 
 NODE = "judge_rebuild"
@@ -126,10 +126,6 @@ def _failed_lookup(c) -> bool:
     return bool(last) and last[-1].verdict == "inconclusive" and any(w in last[-1].detail for w in FAILED_LOOKUP)
 
 
-def _titles(lessons: str) -> Dict[str, str]:
-    return {_norm(l): l[4:].strip() for l in lessons.splitlines() if l.startswith("### ")}
-
-
 def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -> Tuple[Optional[str], str]:
     """(the verdict to apply or None to keep the code's, why) - the code check on the model's answer."""
     if j is None:
@@ -138,7 +134,7 @@ def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -
         return None, f"unknown verdict {j.verdict!r}: the code's verdict stands"
     if j.verdict == "upstream-not-bundled" and rows[0].classification.fix_type is not FixType.NPM_INTERNAL:
         return None, "upstream-not-bundled is only for npm's own bundled deps: the code's verdict stands"
-    if j.lesson and _norm(j.lesson) not in titles:
+    if j.lesson and norm_title(j.lesson) not in titles:
         return None, f"cites a lesson that is not in lessons_learned.md ({j.lesson!r}): the code's verdict stands"
     if not j.reason.strip():
         return None, "gave no reason: the code's verdict stands"
@@ -150,10 +146,6 @@ def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -
             return None, ("rebuild-clearable where the evidence shows a rebuild does not fix it, without a lesson: "
                           "the code's verdict stands")
     return j.verdict, j.reason.strip()
-
-
-def _norm(title: str) -> str:
-    return " ".join(title.lstrip("#").replace("`", "").split()).lower()
 
 
 def judge(findings: List[Finding], deps: Deps, build: Optional[MasterBuild],
@@ -185,7 +177,7 @@ def judge(findings: List[Finding], deps: Deps, build: Optional[MasterBuild],
         if j.group in by_group:
             twice.add(j.group)
         by_group[j.group] = j
-    titles = _titles(lessons)
+    titles = lesson_titles(lessons)
     out, log, tally = list(findings), [], {"agreed": 0, "changed": 0, "kept": 0}
     for gid, key in ids.items():
         rows = [findings[i] for i in groups[key]]
@@ -201,7 +193,7 @@ def judge(findings: List[Finding], deps: Deps, build: Optional[MasterBuild],
             tally["agreed"] += 1
             continue
         tally["changed"] += 1
-        title = titles.get(_norm(j.lesson or ""))
+        title = titles.get(norm_title(j.lesson or ""))
         detail = why + (f" (lesson: {title})" if title else "")
         log.append(f"judge_rebuild: {f0.package} {f0.version} ({', '.join(sorted({r.cve_id for r in rows}))}): "
                    f"{code} -> {verdict}: {detail[:200]}")

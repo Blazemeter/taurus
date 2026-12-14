@@ -361,6 +361,9 @@ class RunState(BaseModel):
     # earlier conclusions the branch scan disproved (a rebuild-clearable row the rebuild did not
     # clear), one line per package: write_lesson weighs them even when the gate passed
     disproved: List[str] = Field(default_factory=list)
+    # lessons_learned.md entries whose stated facts the plan step's evidence contradicts (an
+    # advisory gained a backfix the entry says does not exist): write_lesson corrects them
+    lesson_conflicts: List[str] = Field(default_factory=list)
     prune_checks: List[PruneCheck] = Field(default_factory=list)   # report only
 
     # reporting and delivery (later phases)

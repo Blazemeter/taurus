@@ -49,22 +49,69 @@ def test_nothing_to_recheck():
     assert out == {"log": ["pre_pr_recheck: nothing to re-check"]}
 
 
-def test_the_feed_is_asked_again_not_read_from_the_first_pass_cache(monkeypatch):
+def test_the_recheck_reads_the_first_pass_cache_with_a_short_age_limit(monkeypatch):
     from prisma_graph.nodes import evidence_ubuntu
-    scopes = []
+    seen = []
 
     class Feed:
         def __init__(self, web, path, scope, **kw):
-            scopes.append(scope)
+            seen.append((scope, kw.get("max_age_s")))
+            self.reused = 1
 
         def statuses(self, cves):
             return {}, list(cves), "test"
     monkeypatch.setattr(evidence_ubuntu, "UbuntuFeed", Feed)
     f = row("CVE-1", "libx")
     f = f.model_copy(update={"classification": f.classification.model_copy(update={"pending": [Pending.UBUNTU_FEED]})})
-    for flag in (False, True):
-        evidence_ubuntu.ubuntu_feed_recheck(RunState(findings=[f]), make_deps(), recheck=flag)
-    assert scopes == ["scan-unknown", "scan-unknown-pre-pr"]
+    logs = [evidence_ubuntu.ubuntu_feed_recheck(RunState(findings=[f]), make_deps(), recheck=flag)["log"][0]
+            for flag in (False, True)]
+    assert seen == [("scan-unknown", None), ("scan-unknown", 1800)]
+    assert "reused" not in logs[0] and "(1 reused from the cache, under 30 min old)" in logs[1]
+
+
+def test_the_recheck_asks_only_old_and_unresolved_cves(tmp_path):
+    """Build #18: the first pass hit its 600s budget; the re-check minutes later asked every CVE
+    again and hit it again. Now it reuses the recent answers and asks only the rest."""
+    import json
+    import time
+    from prisma_graph.clients import WebClient
+    from prisma_graph.evidence.ubuntu import UbuntuFeed
+    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
+    now = time.time()
+    cache = tmp_path / "c.json"
+    entry = {"packages": {"libx": {"status": "needed", "version": "", "pocket": ""}}}
+    cache.write_text(json.dumps({"scope": "scan-1", "entries": {
+        "CVE-RECENT": {**entry, "fetched": now - 60}, "CVE-OLD": {**entry, "fetched": now - 3600}}}))
+    http = FakeHttp()
+    for cve in ("CVE-OLD", "CVE-MISSING"):
+        http.on("GET", f"ubuntu.com/security/cves/{cve}.json", FakeResponse(body={"packages": []}))
+    feed = UbuntuFeed(WebClient(http), cache, "scan-1", workers=1, max_age_s=1800)
+    resolved, unresolved, _ = feed.statuses(["CVE-RECENT", "CVE-OLD", "CVE-MISSING"])
+    asked = [u for _, u, *_ in http.calls]
+    assert feed.reused == 1 and unresolved == [] and set(resolved) == {"CVE-RECENT", "CVE-OLD", "CVE-MISSING"}
+    assert not any("CVE-RECENT" in u for u in asked) and sum("CVE-OLD" in u for u in asked) == 1
+
+
+def test_a_recheck_keeps_old_entries_it_did_not_refetch_in_the_file(tmp_path):
+    """A re-check whose budget ran out must not drop the first pass's older answers from the file;
+    it reports them unresolved (the first-pass verdict stands), and a later 12h reader still has them."""
+    import json
+    import time
+    from prisma_graph.clients import WebClient
+    from prisma_graph.evidence.ubuntu import UbuntuFeed
+    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
+    now = time.time()
+    cache = tmp_path / "c.json"
+    entry = {"packages": {"libx": {"status": "needed", "version": "", "pocket": ""}}}
+    cache.write_text(json.dumps({"scope": "scan-1", "entries": {"CVE-OLD": {**entry, "fetched": now - 3600}}}))
+    http = FakeHttp().on("GET", "ubuntu.com/security/cves/CVE-NEW.json", FakeResponse(body={"packages": []}))
+    clock = iter([0, 0, 10_000, 10_000])           # the budget is gone before CVE-OLD is asked
+    feed = UbuntuFeed(WebClient(http), cache, "scan-1", workers=1, budget_s=600, max_age_s=1800,
+                      clock=lambda: next(clock, 10_000))
+    resolved, unresolved, note = feed.statuses(["CVE-NEW", "CVE-OLD"])
+    assert set(resolved) == {"CVE-NEW"} and unresolved == ["CVE-OLD"] and "stopped after 600s" in note
+    later, _, _ = UbuntuFeed(WebClient(FakeHttp()), cache, "scan-1").statuses(["CVE-OLD"])
+    assert "CVE-OLD" in later
 
 
 def test_a_failing_recheck_is_a_caveat_never_a_stop(monkeypatch):

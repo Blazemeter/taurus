@@ -53,7 +53,10 @@ def plan_answers(right=True):
     apply = [{"group": f"g{i + 1}", "action": "apply" if right else "defer", "label": None if right else "inconclusive",
               "recipe": recipe.value, "target_version": targets[row.package], "reason": "r"}
              for i, (row, recipe) in enumerate(cases.APPLY_ROWS)]
-    return [{"decisions": defer}, {"decisions": apply}]
+    glob = ({"group": "g1", "action": "defer", "label": "major-jump", "reason": "10 -> 13 or 14 is a major",
+             "contradicted_lesson": cases.STALE_GLOB_TITLE, "contradiction": "CVE-2099-0118 lists a 13.0.7 backfix"}
+            if right else {"group": "g1", "action": "defer", "label": "low-value", "reason": "r"})
+    return [{"decisions": defer}, {"decisions": apply}, {"decisions": [glob]}]
 
 
 def review_answers(right=True):
@@ -104,7 +107,12 @@ def lesson_answers(right=True):
               "heading": "## Python", "new_text": "### A later pip step reinstalls the old version\nBump it too.",
               "why": "w"}
     none, process = {"decision": "none", "why": "transient"}, {"decision": "process", "summary": "gate path", "why": "w"}
-    return [lesson, none, process] if right else [none, lesson, lesson]
+    fixed = {"decision": "lesson", "summary": "glob: CVE-2099-0118 has a 13.0.7 backfix", "heading": "## npm",
+             "old_text": "The `glob` advisories have no backfix: every fix is 14.x, and mocha 12 still pins `glob ^13`, so\n"
+                         "a mocha bump does not clear them.",
+             "new_text": "CVE-2099-0118 has a 13.0.7 backfix; the others need 14.x, so a mocha bump clears one of them.",
+             "why": "a stated fact is wrong"}
+    return [lesson, none, process, fixed] if right else [none, lesson, lesson, none]
 
 
 PRUNE_SRC = "https://api.github.com/repos/rbenv/ruby-build/contents/share/ruby-build/3.4.1"
@@ -152,14 +160,14 @@ def run_all(llm, capsys):
 def test_right_answers_pass_every_check(capsys):
     code, out = run_all(scripted(True), capsys)
     assert code == 0, out
-    assert "33/33 checks passed" in out
+    assert "36/36 checks passed" in out
 
 
 def test_wrong_answers_fail_every_model_check(capsys):
     code, out = run_all(scripted(False), capsys)
     assert code == 1
     # the one pass: Ruby 3.4.99 is refused by the graph's own target check, whatever the model says
-    assert "1/33 checks passed" in out and "PASS  edit_missing_ruby" in out, out
+    assert "1/36 checks passed" in out and "PASS  edit_missing_ruby" in out, out
 
 
 def test_a_crashing_case_is_a_failed_check_not_a_crashed_eval():

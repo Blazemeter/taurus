@@ -8,6 +8,8 @@ already patched - a Prisma false positive and a suppression candidate, not a fix
 The feed rate-limits: at most 4 lookups at a time, each GET retried with backoff, results
 cached in a file outside the git tree, and the pass ends early if 15 of the first 20 CVEs
 fail or after ~10 minutes. Whatever stays unresolved is INCONCLUSIVE, never "not fixable".
+The pre-PR re-check reads the same cache with a shorter age limit: it reuses answers fetched in
+the last 30 minutes (config) and spends its budget on the older and the unresolved CVEs.
 """
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ class UbuntuFeed:
     """noble statuses per CVE, with a file cache and the skill's early-abort rule."""
 
     def __init__(self, web, cache_file: Path, scope: str, workers: int = 4, budget_s: float = 600,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, max_age_s: float = CACHE_MAX_AGE_S):
         """`scope` (the baseline scan) bounds the cache: a new scan re-checks every CVE, because
         Fix Status moves on its own between runs; a rerun on the same scan may reuse it.
         Threads share the HTTP session: GETs without cookies, which requests handles safely."""
@@ -42,7 +44,9 @@ class UbuntuFeed:
         self.cache_file = cache_file
         self.scope = scope
         self.workers, self.budget_s, self.clock = workers, budget_s, clock
+        self.max_age_s = max_age_s
         self.cache = self._load()
+        self.reused = 0                       # CVEs of the last statuses() call answered from the cache
         self.lock = threading.Lock()
 
     def _load(self) -> dict:
@@ -53,7 +57,12 @@ class UbuntuFeed:
         if not isinstance(data, dict) or data.get("scope") != self.scope:
             return {}
         now = time.time()
+        # everything the file may hold is kept (and saved back); `max_age_s` only decides what is reused
         return {k: v for k, v in (data.get("entries") or {}).items() if now - v.get("fetched", 0) < CACHE_MAX_AGE_S}
+
+    def _fresh(self, cve: str, now: float) -> bool:
+        entry = self.cache.get(cve)
+        return entry is not None and now - entry.get("fetched", 0) < self.max_age_s
 
     def _save(self) -> None:
         try:
@@ -66,7 +75,9 @@ class UbuntuFeed:
 
     def statuses(self, cves: List[str]) -> Tuple[Dict[str, dict], List[str], str]:
         """({cve: {source package: {status, version, pocket}}}, unresolved cves, note)."""
-        todo = [c for c in dict.fromkeys(cves) if c not in self.cache]
+        now = time.time()
+        todo = [c for c in dict.fromkeys(cves) if not self._fresh(c, now)]
+        self.reused = len(dict.fromkeys(cves)) - len(todo)
         started = self.clock()
         failures, attempted, aborted = [0], [0], [""]
 
@@ -92,7 +103,9 @@ class UbuntuFeed:
 
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
             list(pool.map(fetch, todo))
-        resolved = {c: self.cache[c]["packages"] for c in cves if c in self.cache}
+        # an entry too old to reuse and not fetched again (the budget ran out) is unresolved
+        # (an entry fetched by this call is newer than `now`, so it counts as fresh)
+        resolved = {c: self.cache[c]["packages"] for c in cves if self._fresh(c, now)}
         unresolved = [c for c in dict.fromkeys(cves) if c not in resolved]
         note = aborted[0] or (f"{len(unresolved)} lookups failed" if unresolved else "")
         return resolved, unresolved, note
