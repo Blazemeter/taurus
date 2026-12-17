@@ -286,6 +286,18 @@ version. Use it only to guarantee one specific version, in its own `RUN`, with a
 
 Whether a plain rebuild clears a finding (`judge_rebuild`), where the evidence alone misleads.
 
+### A Prisma-`needed` Ubuntu-archive row is never rebuild-clearable
+Ubuntu-archive packages only: not NodeSource's Node.js, not npm / PyPI rows.
+When Prisma's Fix Status is not "fixed in" (needed, deferred, ...), its record has no fixed
+version and it flags the row at every version. A rebuild that installs Ubuntu's fix patches
+the binary but clears nothing in the scan, so merging a republish PR for it promises a removal
+that does not happen. Measured on branch build #606: `tar`, `cups` and `libxi` arrived at
+exactly Ubuntu's fixed versions and all 10 of their CVEs were still reported, still `needed`.
+Such a row is a suppression candidate once the image runs the fix, never rebuild-clearable
+and never a code fix (an apt line would not clear it either). The run enforces this in code.
+*Re-check:* the row is judged normally once Prisma's status reads "fixed in" (it flips on its
+own as Prisma's feed catches up, e.g. libsoup3 and gst-plugins-good on 2026-09-21).
+
 ---
 
 ## Scanner appeasement
