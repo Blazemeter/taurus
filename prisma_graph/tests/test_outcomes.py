@@ -1,5 +1,6 @@
 """The reader-facing numbers: fixable now vs not fixable now, and only what a branch scan shows gone."""
-from prisma_graph.outcomes import blocked_rows, fixed_how, not_landed_rows, outcomes, rebuild_how, rebuild_rows
+from prisma_graph.outcomes import (blocked_rows, fixed_how, not_landed_rows, outcomes, reason_text, rebuild_how,
+                                   rebuild_rows)
 from prisma_graph.state import BranchBuild, Bucket, Classification, Counts, Finding, GateResult, Label, RunState
 
 
@@ -115,3 +116,20 @@ def test_mixed_copies_of_one_cve():
     assert cve_outcome([rebuild, lagging]) == "scanner-lag"            # nothing the rebuild alone clears
     assert cve_outcome([lagging, row("C", "c", Label.MAJOR_JUMP)]) == "major-jump"
     assert cve_outcome([lagging, row("C", "d", Label.NOT_LANDED)]) == "now"   # a real fix left to do decides
+
+
+def test_a_fix_the_scanner_records_none_for_is_not_fixable_now():
+    """Build #19's perl: Ubuntu released the fix, Prisma reads `needed`: a suppression candidate, not R,
+    not work left undone."""
+    nofix = row("CVE-7", "perl", Label.NOT_LANDED)
+    c = nofix.classification.model_copy(update={"scanner_no_fix": True})
+    nofix = nofix.model_copy(update={"classification": c})
+    s = state(FINDINGS + [nofix], Z)
+    o = outcomes(s)
+    assert dict(o.not_fixable)["Ubuntu has released a fix, but the scanner records none yet: a rebuild installs it "
+                               "and the scan still flags it (suppression candidates)"] == 1
+    assert (o.fixable_now, o.not_fixed_now) == (3, 1)               # CVE-7 is not counted as undone work
+    assert o.rebuild == outcomes(state(FINDINGS, Z)).rebuild         # and not as cleared by the rebuild
+    assert "perl" not in [f.package for f in not_landed_rows(s)]
+    assert ("perl", "scanner-no-fix") in [(f.package, key) for f, key in blocked_rows(s)]
+    assert reason_text("scanner-no-fix").startswith("Ubuntu has released a fix")

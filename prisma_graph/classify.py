@@ -32,6 +32,12 @@ def fixed_versions(fix_status: str) -> List[str]:
     return [v.strip() for v in body.split(",") if v.strip() and v.strip() != "..."]
 
 
+def scanner_has_fix(fix_status: str) -> bool:
+    """Prisma's own record has a fixed version ('fixed in ...'). Without one (needed, deferred, open,
+    empty) it flags the row at every version, so no upgrade clears it from the scan until it does."""
+    return fix_status.startswith("fixed in")          # the same test as classify() and fixed_versions()
+
+
 def is_truncated(fix_status: str) -> bool:
     return fix_status.rstrip().endswith("...")
 

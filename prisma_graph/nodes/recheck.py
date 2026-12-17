@@ -75,7 +75,7 @@ def _recheck(state: RunState, deps: Deps) -> dict:
     work = work.model_copy(update={"findings": judged})
     caveats += ["pre-PR re-check: " + c for c in judge_caveats]
     build = scanned_build(state)
-    result, now_r, now_x, held = list(state.findings), [], [], []
+    result, now_r, now_x, held, no_fix = list(state.findings), [], [], [], []
     for i in picked:
         f = work.findings[i]
         c = f.classification
@@ -91,6 +91,10 @@ def _recheck(state: RunState, deps: Deps) -> dict:
             held.append(f.package)
         elif c.label is Label.REBUILD_CLEARABLE:
             now_r.append(f.package)
+        elif c.scanner_no_fix:
+            # Ubuntu fixed it, the scanner records no fix: a suppression candidate, not work for any PR
+            c = c.model_copy(update={"note": f"{NOTE}; {c.note}".rstrip("; ")})
+            no_fix.append(f.package)
         else:
             c = c.model_copy(update={"label": c.label or Label.PRE_PR_RECHECK, "pending": [],
                                      "note": f"{NOTE}; {c.note}".rstrip("; ")})
@@ -101,7 +105,9 @@ def _recheck(state: RunState, deps: Deps) -> dict:
            + f", {len(now_x)} rows now fixable but not in this PR"
            + (f" ({', '.join(sorted(set(now_x)))})" if now_x else "")
            + (f", {len(held)} held back: the branch scan still shows the old version "
-              f"({', '.join(sorted(set(held)))})" if held else ""))
+              f"({', '.join(sorted(set(held)))})" if held else "")
+           + (f", {len(no_fix)} fixed by Ubuntu but with no fix in Prisma's record, suppression candidates "
+              f"({', '.join(sorted(set(no_fix)))})" if no_fix else ""))
     return {"findings": result, "caveats": caveats,
             "log": [f"pre_pr_recheck: {line}" for line in judge_log if "no row has" not in line] + [log]}
 

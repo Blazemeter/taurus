@@ -18,7 +18,7 @@ LESSONS = ("# Lessons\n\n## Rebuild decisions\n\n### `tar` is not cleared by a r
 
 def row(cve="CVE-1", pkg="tar", label=Label.REBUILD_CLEARABLE, verdict="rebuild-clearable", kind=Pending.R_GATE,
         fix_type=FixType.OS_PACKAGE, path=""):
-    return Finding(cve_id=cve, severity="high", package=pkg, version="1.0", path=path,
+    return Finding(cve_id=cve, severity="high", package=pkg, version="1.0", path=path, fix_status="fixed in 1.1",
                    classification=Classification(bucket=Bucket.FIXABLE, category="4", label=label, fix_type=fix_type,
                                                  fixed_versions=["1.1"], note="first note",
                                                  evidence=[Evidence(kind=kind, verdict=verdict, detail="d")]))
@@ -186,3 +186,48 @@ def test_every_cve_whose_facts_differ_is_shown(monkeypatch):
     out, llm = run([row(), row("CVE-3"), other], answer(("g1", "rebuild-clearable", "r", None)), monkeypatch)
     sent = llm.calls[0][1][1][1]
     assert '"other_cves"' in sent and '"cve": "CVE-2"' in sent and '"cve": "CVE-3"' not in sent
+
+
+def needed_row(cve="CVE-19", pkg="perl"):
+    f = row(cve, pkg)
+    return f.model_copy(update={"fix_status": "needed"})
+
+
+def test_a_row_the_scanner_records_no_fix_for_is_never_rebuild_clearable(monkeypatch):
+    """Build #19: perl read `needed`, the gate and the model said rebuild-clearable, and the run opened
+    an R-only PR whose merge would clear nothing."""
+    out, _ = run([needed_row(), row("CVE-2", "tar")],
+                 answer(("g1", "rebuild-clearable", "published after the build", None),
+                        ("g2", "rebuild-clearable", "published after the build", None)), monkeypatch)
+    perl, tar = out["findings"]
+    c = perl.classification
+    assert (c.label, c.scanner_no_fix) == (Label.NOT_LANDED, True)
+    assert c.evidence[-1].verdict == "scanner-no-fix" and "Prisma reads 'needed'" in c.evidence[-1].detail
+    assert c.note.startswith("suppression candidate (Prisma reads 'needed')")
+    assert tar.classification.label is Label.REBUILD_CLEARABLE          # Prisma records a fix for tar
+    assert out["log"][-1] == "judge_rebuild: not rebuild-clearable, the scanner records no fix: perl (CVE-19)"
+
+
+def test_the_scanner_check_holds_when_the_model_fails(monkeypatch):
+    out, _ = run([needed_row()], RuntimeError("model down"), monkeypatch)
+    assert out["findings"][0].classification.scanner_no_fix and out["caveats"]
+
+
+def test_a_rebuild_clearable_needed_row_gets_no_r_only_pr():
+    from prisma_graph.classify import count
+    from prisma_graph.nodes import deliver
+    from prisma_graph.tests.test_deliver import deps_for
+    findings, _ = judge.scanner_guard([needed_row()])
+    counts = count((f, f.classification) for f in findings)
+    assert counts.rebuild_clearable == 0
+    decision = deliver.decide_delivery(RunState(findings=findings, counts=counts), deps_for())
+    assert decision["delivery"] is None
+
+
+def test_the_scanner_check_leaves_npm_and_nodesource_rows_alone(monkeypatch):
+    """The never-R rule was measured on Ubuntu-archive rows only (branch build #606)."""
+    npm = row("CVE-3", "tar-npm", fix_type=FixType.NPM_OVERRIDE_NEWMAN).model_copy(update={"fix_status": "open"})
+    node = row("CVE-4", "nodejs", kind=Pending.NODEJS_UPSTREAM).model_copy(update={"fix_status": "needed"})
+    findings, log = judge.scanner_guard([npm, node])
+    assert [f.classification.label for f in findings] == [Label.REBUILD_CLEARABLE, Label.REBUILD_CLEARABLE]
+    assert log == []

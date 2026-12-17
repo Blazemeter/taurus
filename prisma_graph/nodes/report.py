@@ -10,7 +10,8 @@ from prisma_graph.classify import table_order
 from prisma_graph.deps import Deps
 from prisma_graph import usage
 from prisma_graph.nodes import prune
-from prisma_graph.outcomes import blocked_rows, fixed_how, not_landed_rows, outcomes, reason_text, rebuild_how, rebuild_rows
+from prisma_graph.outcomes import (blocked_rows, fixed_how, not_landed_rows, outcomes, reason_text, rebuild_how,
+                                   rebuild_rows, scanner_key)
 from prisma_graph.state import Bucket, Label, Pending, PrKind, RunState
 
 PENDING_TEXT = {
@@ -32,6 +33,8 @@ def _fix_type_column(c) -> str:
             return "rebuild-clearable"
         if c.scanner_lag:
             return "suppression candidate (fixed, scanner still flags it)"
+        if c.scanner_no_fix:
+            return "suppression candidate (Ubuntu fixed it, the scanner records no fix)"
         waiting = [p.value for p in c.pending if p in (Pending.R_GATE, Pending.NPM_LOCKFILE)]
         # not "auto-fix" until the rebuild-clearable / npm-lockfile evidence says a code change is needed
         return f"pending ({', '.join(waiting)})" if waiting else "auto-fix"
@@ -168,21 +171,27 @@ WHAT_TO_DO = {
                "last resort only"),
     "suppression": ("the installed binary is not vulnerable: add a Prisma Cloud suppression with the "
                     "justification; never patch the version string"),
+    # the image still runs the vulnerable version: suppressing now would hide a real CVE
+    "scanner-no-fix": ("the image still runs the vulnerable version; Ubuntu's fix arrives with the next rebuild "
+                       "of unstable (any merge to master). Suppress it in Prisma Cloud only once the image runs "
+                       "the fixed version and Prisma still records no fix; never patch the version string"),
 }
 
 
 def manual_items(findings) -> list:
     """SKILL.md step 18, manual section: .NET rows no servicing SDK fixes, and the scanner's false
     positives (suppression candidates): Z rows, and fixable rows the rebuild installed at the fixed
-    version that the scanner still flags (scanner_lag)."""
+    version that the scanner still flags (scanner_lag), and fixable rows the scanner records no fix for
+    although Ubuntu released one (scanner_no_fix)."""
     rows = _distinct(findings, lambda c: c.label is Label.DOTNET_NO_SERVICING or "suppression candidate" in c.note)
     if not rows:
         return []
     out = ["MANUAL INTERVENTION REQUIRED (not in any PR):"]
     for f in rows[:LIST_CAP]:
         c = f.classification
-        kind = "dotnet" if c.label is Label.DOTNET_NO_SERVICING else "suppression"
-        why = "scanner-lag" if c.scanner_lag else c.label.value if c.label else "suppression candidate"
+        kind = ("dotnet" if c.label is Label.DOTNET_NO_SERVICING else "scanner-no-fix" if c.scanner_no_fix
+                else "suppression")
+        why = scanner_key(f) or (c.label.value if c.label else "suppression candidate")
         cvss = "" if f.cvss is None else f"; CVSS {f.cvss:g}"
         out += [f"  {f.cve_id}; {f.severity}{cvss}; {f.package} {f.version}; {f.path}",
                 f"    why manual: {why}" + (f" - {c.note[:200]}" if c.note else ""),

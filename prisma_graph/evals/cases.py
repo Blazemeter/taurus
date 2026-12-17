@@ -375,7 +375,7 @@ JUDGE_BUILD = MasterBuild(number=14950, started_at="2099-03-01T10:00:00+00:00", 
 
 def _judge_row(label, verdict, detail, sources=()):
     return Finding(cve_id="CVE-2099-0007", severity="high", package="tar", version="1.35+dfsg-3build1",
-                   path="", classification=Classification(
+                   path="", fix_status="fixed in 1.35+dfsg-3ubuntu0.1", classification=Classification(
                        bucket=Bucket.FIXABLE, category="4", label=label, fix_type=FixType.OS_PACKAGE,
                        fixed_versions=["1.35+dfsg-3ubuntu0.1"], evidence=[
                            Evidence(kind=Pending.UBUNTU_FEED, verdict="released",

@@ -2,8 +2,12 @@
 again before counts are published."""
 from prisma_graph.classify import classify
 from prisma_graph.nodes import recheck
-from prisma_graph.state import Bucket, Finding, Label, Pending, RunState
+from prisma_graph.state import Bucket, Finding, FixType, Label, Pending, RunState
 from prisma_graph.tests.helpers import make_deps
+
+
+# Prisma records a fix (an ESM one): the scanner can credit an upgrade, unlike a `needed` row
+ESM = "fixed in 1.0-1ubuntu0.1+esm1"
 
 
 def row(cve, pkg, path="/var/lib/dpkg/status", status="needed", version="1.0-1"):
@@ -29,7 +33,7 @@ def fake_steps(promote):
 
 
 def test_rows_a_lookup_decided_are_asked_again_policy_rows_are_not(monkeypatch):
-    rows = [row("CVE-1", "libnew"), row("CVE-2", "libr"), row("CVE-3", "libsame"),
+    rows = [row("CVE-1", "libnew"), row("CVE-2", "libr", status=ESM), row("CVE-3", "libsame"),
             row("CVE-4", "tika", path="/root/.bzt/jmeter-taurus/5.5/lib/tika.jar", status="fixed in 2.0")]
     assert rows[3].classification.label is Label.JMETER_GATLING
     monkeypatch.setattr(recheck, "STEPS", fake_steps({"libnew": None, "libr": Label.REBUILD_CLEARABLE}))
@@ -126,7 +130,7 @@ def test_a_failing_recheck_is_a_caveat_never_a_stop(monkeypatch):
 
 def test_a_new_r_the_branch_scan_still_shows_at_the_old_version_is_held_back(monkeypatch):
     from prisma_graph.state import BranchBuild, GateResult
-    rows = [row("CVE-1", "libr"), row("CVE-2", "libgone")]
+    rows = [row("CVE-1", "libr", status=ESM), row("CVE-2", "libgone", status=ESM)]
     monkeypatch.setattr(recheck, "STEPS", fake_steps({"libr": Label.REBUILD_CLEARABLE,
                                                       "libgone": Label.REBUILD_CLEARABLE}))
     state = RunState(findings=rows, branch_findings=[rows[0]], branch_build=BranchBuild(number=607, result="SUCCESS"),
@@ -136,3 +140,26 @@ def test_a_new_r_the_branch_scan_still_shows_at_the_old_version_is_held_back(mon
     assert by["libr"].label is Label.INCONCLUSIVE and "branch build #607 still installed 1.0-1" in by["libr"].note
     assert by["libgone"].label is Label.REBUILD_CLEARABLE
     assert "1 held back" in out["log"][0]
+
+
+def test_a_needed_row_the_recheck_finds_rebuild_clearable_stays_a_suppression_candidate(monkeypatch):
+    """Build #19: the pre-PR re-check promoted perl (Prisma: `needed`) to rebuild-clearable and the run
+    opened an R-only PR. The scanner check after the rebuild judgment keeps it out of R."""
+    from prisma_graph.nodes import judge
+    rows = [row("CVE-2026-148636", "perl", version="5.38.2-3.2ubuntu0.7")]
+    (promote,) = fake_steps({"perl": Label.REBUILD_CLEARABLE})
+
+    def os_promote(state, deps, **kw):          # the OS gate's verdict carries the fix type
+        out = promote(state, deps, **kw)
+        out["findings"] = [r.model_copy(update={"classification": r.classification.model_copy(
+            update={"fix_type": FixType.OS_PACKAGE})}) for r in out["findings"]]
+        return out
+    monkeypatch.setattr(recheck, "STEPS", (os_promote,))
+    monkeypatch.setattr(judge, "_judge", lambda findings, deps, build, only=None: (findings, [], []))
+    out = recheck.pre_pr_recheck(RunState(findings=rows), make_deps())
+    c = out["findings"][0].classification
+    assert (c.label, c.scanner_no_fix) == (Label.NOT_LANDED, True)
+    assert c.note.startswith("found fixable at the pre-PR re-check")
+    assert out["log"][-1] == ("pre_pr_recheck: 1 CVEs re-checked; 0 rows now rebuild-clearable, 0 rows now fixable "
+                              "but not in this PR, 1 fixed by Ubuntu but with no fix in Prisma's record, suppression "
+                              "candidates (perl)")
