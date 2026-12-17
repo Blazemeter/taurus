@@ -45,11 +45,30 @@ def test_dpkg_ordering_matches_debian():
 # ---------------------------------------------------------------- Ubuntu feed
 
 def test_feed_released_in_security_promotes_to_fixable_with_the_r_gate_next():
+    # an ESM-only row Prisma records a fix for, which Ubuntu now also fixed outside ESM
     http = feed(FakeHttp(), "CVE-2026-5", "libheif", "released", "1.17.6-1ubuntu4.7")
-    out = ubuntu_feed_recheck(RunState(findings=[finding()]), make_deps(http=http))["findings"][0]
+    f = finding(fix="fixed in 1.17.6-1ubuntu4.6+esm1")
+    out = ubuntu_feed_recheck(RunState(findings=[f]), make_deps(http=http))["findings"][0]
     c = out.classification
     assert (c.bucket, c.fix_type, c.fixed_versions, c.pending) == (Bucket.FIXABLE, FixType.OS_PACKAGE,
                                                                    ["1.17.6-1ubuntu4.7"], [Pending.R_GATE])
+    assert not c.scanner_no_fix
+
+
+def test_feed_fix_on_a_needed_row_is_a_suppression_candidate_never_r_or_a_fix():
+    # build #19: perl read `needed` while Ubuntu had released the fix; a rebuild installs it and the
+    # scan still flags it, so it is neither rebuild-clearable nor work for the plan step
+    http = feed(FakeHttp(), "CVE-2026-148636", "perl", "released", "5.38.2-3.2ubuntu0.8")
+    f = finding(pkg="perl", ver="5.38.2-3.2ubuntu0.7", cve="CVE-2026-148636")
+    res = ubuntu_feed_recheck(RunState(findings=[f]), make_deps(http=http))
+    c = res["findings"][0].classification
+    assert (c.bucket, c.label, c.pending, c.scanner_no_fix) == (Bucket.FIXABLE, Label.NOT_LANDED, [], True)
+    assert c.fixed_versions == ["5.38.2-3.2ubuntu0.8"] and "suppression candidate" in c.note
+    e = ev(res["findings"][0])
+    assert e.verdict == "scanner-no-fix" and "Prisma reads 'needed'" in e.detail
+    assert "1 fixed by Ubuntu but with no fix in Prisma's record" in res["log"][0]
+    from prisma_graph.nodes import plan
+    assert not plan._needs_plan(res["findings"][0])
 
 
 def test_feed_released_only_in_esm_stays_esm():
@@ -386,3 +405,23 @@ def test_feed_cache_dir_is_created(tmp_path):
     cache = tmp_path / "not-yet" / "c.json"
     UbuntuFeed(WebClient(feed(FakeHttp(), "CVE-2026-5", "libheif", "needed")), cache, "scan-1").statuses(["CVE-2026-5"])
     assert cache.exists()
+
+
+def test_build_19_perl_ends_as_a_listed_suppression_candidate_with_no_pr():
+    """Replay of build #19's row (scan #416): feed -> rebuild judgment's scanner check -> counts ->
+    delivery -> report. Before: rebuild-clearable and an R-only PR whose merge cleared nothing."""
+    from prisma_graph.classify import count
+    from prisma_graph.nodes import deliver, judge
+    from prisma_graph.nodes.report import manual_items
+    from prisma_graph.tests.test_deliver import deps_for
+    http = feed(FakeHttp(), "CVE-2026-148636", "perl", "released", "5.38.2-3.2ubuntu0.8")
+    f = finding(pkg="perl", ver="5.38.2-3.2ubuntu0.7", cve="CVE-2026-148636")
+    findings = ubuntu_feed_recheck(RunState(findings=[f]), make_deps(http=http))["findings"]
+    findings, _ = judge.scanner_guard(findings)
+    counts = count((r, r.classification) for r in findings)
+    assert (counts.fixable, counts.fixed, counts.rebuild_clearable) == (1, 0, 0)
+    assert deliver.decide_delivery(RunState(findings=findings, counts=counts), deps_for())["delivery"] is None
+    text = "\n".join(manual_items(findings))
+    assert "CVE-2026-148636; high; CVSS 7.5; perl 5.38.2-3.2ubuntu0.7" in text
+    assert "why manual: scanner-no-fix" in text and "the image still runs the vulnerable version" in text
+    assert "not vulnerable" not in text

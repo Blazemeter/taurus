@@ -152,6 +152,10 @@ class Classification(BaseModel):
     # the branch rebuild installed the fix, yet the scanner still flags the row (its data lags the
     # distro's): not cleared by a rebuild, a Prisma suppression candidate. Label is NOT_LANDED.
     scanner_lag: bool = False
+    # Ubuntu released a fix above the installed version, but the scanner's own record has none (its
+    # Fix Status is not "fixed in"): it flags the row at every version, so neither a rebuild nor a
+    # code change clears it. A Prisma suppression candidate, never rebuild-clearable. Label NOT_LANDED.
+    scanner_no_fix: bool = False
 
 
 class Finding(BaseModel):

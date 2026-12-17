@@ -18,6 +18,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from pydantic import BaseModel, field_validator
 
+from prisma_graph.classify import scanner_has_fix
 from prisma_graph.deps import Deps
 from prisma_graph.llm import structured
 from prisma_graph.nodes.evidence import _err
@@ -151,7 +152,48 @@ def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -
 def judge(findings: List[Finding], deps: Deps, build: Optional[MasterBuild],
           only: Optional[Iterable[int]] = None) -> Tuple[List[Finding], List[str], List[str]]:
     """The findings with the model's rebuild verdicts applied, the log lines and the caveats.
-    `only` limits the rows judged (indices into `findings`)."""
+    `only` limits the rows judged (indices into `findings`). Then the scanner check: a row the
+    scanner records no fix for is never rebuild-clearable, whoever said so."""
+    out, log, caveats = _judge(findings, deps, build, only)
+    out, guard_log = scanner_guard(out)
+    return out, log + guard_log, caveats
+
+
+def scanner_guard(findings: List[Finding]) -> Tuple[List[Finding], List[str]]:
+    """vulnerability_history.md: a Prisma-`needed` row is never R. A rebuild-clearable Ubuntu-archive row
+    whose Fix Status is not 'fixed in' becomes not-landed, a suppression candidate (scanner_no_fix): the
+    scanner flags it at every version, so merging a republish would clear nothing. Only Ubuntu-archive
+    rows: the rule was measured on them (branch build #606); npm / PyPI rows OSV promoted and NodeSource
+    Node.js rows keep their verdict. Before any branch scan: once a branch scan shows the row gone,
+    verify.settle_rebuild has the last word."""
+    out, moved = [], {}
+    for f in findings:
+        c = f.classification
+        if (c is not None and c.label is Label.REBUILD_CLEARABLE and not c.fixed and _ubuntu_archive(c)
+                and not scanner_has_fix(f.fix_status)):
+            moved.setdefault(f.package, set()).add(f.cve_id)
+            detail = (f"Prisma reads '{f.fix_status or 'no status'}' (no fixed version in its record): it flags every "
+                      "version, so a rebuild does not clear it from the scan")
+            f = f.model_copy(update={"classification": c.model_copy(update={
+                "label": Label.NOT_LANDED, "scanner_no_fix": True,
+                "evidence": c.evidence + [Evidence(kind=Pending.JUDGMENT, verdict="scanner-no-fix", detail=detail)],
+                "note": "; ".join(x for x in (f"suppression candidate (Prisma reads '{f.fix_status or 'no status'}')",
+                                              c.note) if x)})})
+        out.append(f)
+    if not moved:
+        return out, []
+    return out, ["judge_rebuild: not rebuild-clearable, the scanner records no fix: "
+                 + ", ".join(f"{pkg} ({', '.join(sorted(cves))})" for pkg, cves in sorted(moved.items()))]
+
+
+def _ubuntu_archive(c) -> bool:
+    """An OS row whose fix comes from the Ubuntu archive (not a NodeSource Node.js row)."""
+    return (c.fix_type in (FixType.OS_PACKAGE, FixType.PYTHON_DISTRO)
+            and not any(e.kind is Pending.NODEJS_UPSTREAM for e in c.evidence))
+
+
+def _judge(findings: List[Finding], deps: Deps, build: Optional[MasterBuild],
+           only: Optional[Iterable[int]] = None) -> Tuple[List[Finding], List[str], List[str]]:
     allowed = None if only is None else set(only)
     groups: Dict[str, List[int]] = {}
     for i, f in enumerate(findings):

@@ -114,7 +114,12 @@ model reading `lessons_learned.md`) makes the decision per package, and the code
 own verdict when the answer is missing, unknown or cites a lesson that is not in the file,
 when it calls a failed lookup rebuild-clearable, or when it overrules "a rebuild does not fix
 it" without a lesson
-(the pre-PR re-check asks it again for the rows it promotes). The branch build is itself a rebuild, so its scan settles
+(the pre-PR re-check asks it again for the rows it promotes). An Ubuntu-archive row whose Prisma
+Fix Status is not "fixed in" (needed, deferred, ...) is never rebuild-clearable and never a fix,
+whatever the gate or the model says: the scanner has no fixed version, so it flags the row at
+every version. When Ubuntu has released a fix for it, the report lists it for suppression once
+the image runs the fix (it still runs the vulnerable version until the next rebuild).
+The branch build is itself a rebuild, so its scan settles
 every row left to the rebuild: gone means rebuild-clearable; still flagged at a newer version
 means the scanner lags the distro (not-landed, a suppression candidate, never R); still flagged
 at the same version means the rebuild does not bring the fix in (not-landed).
@@ -201,7 +206,7 @@ out is not retried with another method (one slow call costs one timeout, not thr
 | 1 | Scan acquisition (skill steps 1–4), plus `--scan <build#>` | done; the live trigger path is not yet run against real Jenkins |
 | 2 | Deterministic classification and counting (steps 5–6). Counts are provisional until phase 3 resolves the pending evidence | done |
 | 3a | Evidence: npm-internal lockfile, `bzt -install-tools` rebuild check (npm resolution simulated with `--package-lock-only --ignore-scripts`), Python case 6, OSV re-check | done |
-| 3b | Evidence: Ubuntu feed re-check (rate-limited, cached, early abort), OS-package rebuild-clearable gate (provenance from the master build log, base image, dependency drag, Launchpad dates) | done |
+| 3b | Evidence: Ubuntu feed re-check (rate-limited, cached, early abort; a fix Ubuntu released for a row Prisma reads as `needed` is a suppression candidate, never R or a fix), OS-package rebuild-clearable gate (provenance from the master build log, base image, dependency drag, Launchpad dates) | done |
 | 3c | Evidence: .NET servicing (release cve-list + the flagged file in the new SDK tarball), NodeSource Node.js (security-wg ranges); final counts; suppression candidates in the report; compared with skill run #14. The rebuild decision itself is a model's (`judge_rebuild`, reading `lessons_learned.md`), from the evidence these steps gather | done |
 | 4 | Fix authoring (steps 7–11): `lessons_learned.md` + the plan step (model decides apply/defer per package, checked in code), fix branch + worktree, deterministic appliers + the edit agent (deny-by-default tools) + diff guard, unit tests (what the test run itself writes into the worktree is undone after it, so only the fix's edits stay), coverage gate, local commit. Pruning stale temporary fixes (step 7) is report only: `prune_check` finds every Dockerfile step under a `# remove when` marker and a model checks the condition against live sources (the edit agent's allowlisted GETs, Node.js / npm lookups, the fix base's files), counting only stable releases on the line in use; a verdict (met or not-met) needs a page it actually fetched, else it is "could not check". Nothing is removed | done |
 | 5 | Review and push (steps 12–13): `review_fix` (reads the commit; read-only `read_file` / `list_dir` / `search` / `git_log` / `git_show` inside the fix worktree, no write, fetch or shell; answers a verdict, a summary, an optional lesson hint, and comments with file, line, why and a concrete change - a comment without one is dropped), `triage_review` (minor comments noted, never applied; important ones kept when the verdict is ready; the rest change / keep with a justification), accepted changes via the edit agent on files already in the commit, unit tests again, amend only when green; `push_branch` behind `git_push` | done |

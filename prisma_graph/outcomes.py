@@ -36,6 +36,12 @@ NOT_ACTIONABLE = {
 # the branch rebuild installed the fix, yet the scanner still flags it (Classification.scanner_lag)
 SCANNER_LAG = "scanner-lag"
 SCANNER_LAG_TEXT = "Installed at the fixed version, but the scanner still flags it (suppression candidates)"
+# Ubuntu has a fix, the scanner records none, so it flags every version (Classification.scanner_no_fix)
+SCANNER_NO_FIX = "scanner-no-fix"
+SCANNER_NO_FIX_TEXT = ("Ubuntu has released a fix, but the scanner records none yet: a rebuild installs it and the "
+                       "scan still flags it (suppression candidates)")
+# the scanner-side reasons a CVE stays open although the fix exists, in report order
+SCANNER = {SCANNER_LAG: SCANNER_LAG_TEXT, SCANNER_NO_FIX: SCANNER_NO_FIX_TEXT}
 THIRD_PARTY = ("k6-internal", "distro-pip", "dotnet-no-servicing", "jdk-later-major")
 THIRD_PARTY_TEXT = "Third-party binaries (k6, distro pip, .NET, JDK)"
 
@@ -100,16 +106,22 @@ def _fixable_by_cve(state: RunState) -> Dict[str, List[Finding]]:
 
 
 def reason_text(key: str) -> str:
-    """The reader's words for a blocking reason key (a BLOCKED label's value or SCANNER_LAG)."""
-    return SCANNER_LAG_TEXT if key == SCANNER_LAG else BLOCKED[Label(key)]
+    """The reader's words for a blocking reason key (a BLOCKED label's value or a SCANNER key)."""
+    return SCANNER[key] if key in SCANNER else BLOCKED[Label(key)]
+
+
+def scanner_key(f: Finding) -> Optional[str]:
+    """SCANNER_LAG or SCANNER_NO_FIX when the scanner, not taurus, keeps the row open."""
+    c = f.classification
+    return SCANNER_LAG if c.scanner_lag else SCANNER_NO_FIX if c.scanner_no_fix else None
 
 
 def _why(f: Finding):
-    return SCANNER_LAG if f.classification.scanner_lag else f.classification.label
+    return scanner_key(f) or f.classification.label
 
 
 def cve_outcome(rows: List[Finding]) -> str:
-    """For one CVE's fixable copies: 'fixed', 'rebuild', 'now', SCANNER_LAG, or the blocking label's
+    """For one CVE's fixable copies: 'fixed', 'rebuild', 'now', a SCANNER key, or the blocking label's
     value. A CVE counts as fixed or cleared only when every open copy is; a copy left open decides."""
     if all(f.classification.fixed for f in rows):
         return "fixed"
@@ -117,9 +129,10 @@ def cve_outcome(rows: List[Finding]) -> str:
     if all(why is Label.REBUILD_CLEARABLE for why in open_why):
         return "rebuild"
     rest = [why for why in open_why if why is not Label.REBUILD_CLEARABLE]
-    if not all(why == SCANNER_LAG or why in BLOCKED for why in rest):
+    if not all(why in SCANNER or why in BLOCKED for why in rest):
         return "now"
-    return next((label.value for label in BLOCKED if label in rest), SCANNER_LAG)
+    blocking = [label.value for label in BLOCKED if label in rest]
+    return blocking[0] if blocking else next(k for k in SCANNER if k in rest)
 
 
 def outcome_by_cve(state: RunState) -> Dict[str, str]:
@@ -175,8 +188,9 @@ def outcomes(state: RunState, use_scan: bool = True) -> Optional[Outcomes]:
     for label, text in BLOCKED.items():
         if tally.get(label.value):
             groups[text] = tally[label.value]
-    if tally.get(SCANNER_LAG):
-        groups[SCANNER_LAG_TEXT] = tally[SCANNER_LAG]
+    for key, text in SCANNER.items():
+        if tally.get(key):
+            groups[text] = tally[key]
     for key, n in c.z_breakdown.items():
         text = NOT_ACTIONABLE.get(key, THIRD_PARTY_TEXT if key in THIRD_PARTY else key)
         groups[text] = groups.get(text, 0) + n
@@ -201,12 +215,12 @@ def _distinct(state: RunState, keep) -> List[Finding]:
 
 def blocked_rows(state: RunState) -> List[Tuple[Finding, str]]:
     """(finding, reason key) per (CVE, package) of the CVEs not fixable now because a deferral blocks
-    them, or because the scanner still flags a fix the rebuild installed (SCANNER_LAG)."""
+    them, or because the scanner keeps flagging a fix that exists (a SCANNER key)."""
     outcome = outcome_by_cve(state)
     rows = _distinct(state, lambda f: f.classification.bucket is Bucket.FIXABLE and not f.classification.fixed
-                     and (f.classification.scanner_lag or f.classification.label in BLOCKED)
+                     and (scanner_key(f) or f.classification.label in BLOCKED)
                      and outcome.get(f.cve_id) not in ("fixed", "rebuild", "now"))
-    return [(f, SCANNER_LAG if f.classification.scanner_lag else f.classification.label.value) for f in rows]
+    return [(f, scanner_key(f) or f.classification.label.value) for f in rows]
 
 
 def not_landed_rows(state: RunState) -> List[Finding]:
@@ -214,7 +228,7 @@ def not_landed_rows(state: RunState) -> List[Finding]:
     outcome = outcome_by_cve(state)
     return _distinct(state, lambda f: outcome.get(f.cve_id) == "now" and f.classification.bucket is Bucket.FIXABLE
                      and not f.classification.fixed and f.classification.label is not Label.REBUILD_CLEARABLE
-                     and f.classification.label not in BLOCKED and not f.classification.scanner_lag)
+                     and f.classification.label not in BLOCKED and not scanner_key(f))
 
 
 def rebuild_rows(state: RunState) -> List[Finding]:

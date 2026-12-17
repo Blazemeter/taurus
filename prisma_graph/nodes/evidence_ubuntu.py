@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from prisma_graph.classify import _fix_type
+from prisma_graph.classify import _fix_type, scanner_has_fix
 from prisma_graph.deps import Deps
 from prisma_graph.evidence import dpkg
 from prisma_graph.evidence.ubuntu import (BuildLog, Launchpad, UbuntuFeed, base_image_versions, dependency_drag,
@@ -23,6 +23,7 @@ FIX_POCKETS = ("security", "updates")
 
 
 # ---------------------------------------------------------------------------------- feed
+
 
 def ubuntu_feed_recheck(state: RunState, deps: Deps, recheck: bool = False) -> dict:
     """`recheck`: the pre-PR re-check. It reads the first pass's cache but reuses only answers younger
@@ -39,7 +40,7 @@ def ubuntu_feed_recheck(state: RunState, deps: Deps, recheck: bool = False) -> d
                       workers=ev.ubuntu_feed_workers, budget_s=ev.ubuntu_feed_budget_s, **age)
     statuses, unresolved, note = feed.statuses([f.cve_id for f in rows])
     reused = feed.reused
-    out, promoted, patched, inconclusive = [], 0, 0, 0
+    out, promoted, patched, inconclusive, no_fix = [], 0, 0, 0, 0
     for f in state.findings:
         if not _waiting(f, Pending.UBUNTU_FEED):
             out.append(f)
@@ -69,6 +70,20 @@ def ubuntu_feed_recheck(state: RunState, deps: Deps, recheck: bool = False) -> d
                                    f"noble released {version} ({pocket}); installed {f.version} is already at or "
                                    f"above it - a Prisma false positive", src,
                                    note="suppression candidate (installed >= Ubuntu's fixed version)"))
+            elif not scanner_has_fix(f.fix_status):
+                # vulnerability_history.md: a Prisma-`needed` row is never R. The scanner has no fixed
+                # version, so it flags the row at every version: the rebuild (or an apt line) installs
+                # Ubuntu's fix and the scan still reports it (branch build #606: tar, cups, libxi).
+                no_fix += 1
+                fix_type = _fix_type(f.path, f.raw.get("packageType")) or FixType.OS_PACKAGE
+                out.append(resolve(f, Pending.UBUNTU_FEED, "scanner-no-fix",
+                                   f"noble released {version} in {pocket}, above the installed {f.version}, but "
+                                   f"Prisma reads '{f.fix_status or 'no status'}': it flags every version until it "
+                                   "records the fix, so neither a rebuild nor a code change clears it", src,
+                                   bucket=Bucket.FIXABLE, category="3", label=Label.NOT_LANDED, fix_type=fix_type,
+                                   fixed_versions=[version], pending=[], scanner_no_fix=True,
+                                   note=f"suppression candidate (Ubuntu fixed it in {version}; Prisma reads "
+                                        f"'{f.fix_status or 'no status'}')"))
             else:
                 promoted += 1
                 fix_type = _fix_type(f.path, f.raw.get("packageType")) or FixType.OS_PACKAGE
@@ -89,7 +104,9 @@ def ubuntu_feed_recheck(state: RunState, deps: Deps, recheck: bool = False) -> d
             "log": [f"ubuntu_feed_recheck: {len(set(f.cve_id for f in rows))} CVEs"
                     + (f" ({reused} reused from the cache, under 30 min old)" if recheck and reused else "")
                     + f", {promoted} rows now fixable, {patched} already patched (false positives), "
-                    f"{inconclusive} inconclusive"]}
+                    + (f"{no_fix} fixed by Ubuntu but with no fix in Prisma's record (suppression candidates), "
+                       if no_fix else "")
+                    + f"{inconclusive} inconclusive"]}
 
 
 # ---------------------------------------------------------------------------------- OS R gate
