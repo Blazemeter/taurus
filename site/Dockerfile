@@ -1,4 +1,6 @@
-FROM php:8.5-apache
+FROM php:8.5.14-apache
+# Pinned to an exact patch version on purpose: the site image is only rebuilt on release, so a floating
+# tag would stay frozen on whatever PHP it last pulled (it sat on 8.5.13). Bump on PHP security releases.
 
 # Composer binary from the image published by the Composer project, pinned to the tested version
 COPY --from=composer/composer:2.10.3-bin /composer /usr/bin/composer
