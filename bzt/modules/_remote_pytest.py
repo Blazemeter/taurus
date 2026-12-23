@@ -44,6 +44,8 @@ class RemotePyTestLoadReader(LoadSamplesReader):
 
 
 class RemotePyTestExecutor(RemoteExecutor):
+    # processes whose network traffic is reported as the "bytes" of the tests, see NetworkMonitor in pytest_runner.py
+    NETWORK_PROCESSES = ["saplogon.exe", "sapgui.exe"]
 
     def __init__(self):
         super(RemotePyTestExecutor, self).__init__()
@@ -96,6 +98,9 @@ class RemotePyTestExecutor(RemoteExecutor):
         remote_test_path = self.remote_artifacts_path + '/' + os.path.basename(self.script)
         self.upload_file(self.script, remote_test_path)
         cmdline = ['python', runner_remote_path, '--report-file', self.remote_report_path, '--remote-metrics']
+        net_processes = self.settings.get("network-processes", self.NETWORK_PROCESSES)
+        if net_processes:
+            cmdline += ['--net-processes', ','.join(net_processes)]
         load = self.get_load()
         if load.iterations:
             cmdline += ['-i', str(load.iterations)]
