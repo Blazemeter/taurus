@@ -1,4 +1,5 @@
 from os.path import join
+from tempfile import TemporaryDirectory
 
 import bzt
 
@@ -132,3 +133,39 @@ class TestK6Reader(BZTestCase):
             self.assertTrue(datapoint['ts'] > 1500000000)
         self.assertEqual(points[-1][DataPoint.CUMULATIVE][''][KPISet.SUCCESSES], 2)
         self.assertEqual(points[-1][DataPoint.CUMULATIVE][''][KPISet.FAILURES], 2)
+
+    def read_request_results(self, *rows):
+        with TemporaryDirectory() as folder:
+            log_path = join(folder, "k6.csv")
+            with open(log_path, "w", encoding="utf-8", newline="") as log:
+                log.write('metric_name,timestamp,metric_value,error,expected_response,name,status,extra_tags\n')
+                log.writelines(rows)
+
+            reader = K6LogReader(log_path, ROOT_LOGGER)
+            try:
+                return list(reader.datapoints(final_pass=True))[-1][DataPoint.CUMULATIVE]
+            finally:
+                reader.file.close()
+
+    def test_read_quoted_request_fields(self):
+        results = self.read_request_results(
+            'http_reqs,1700000000,1,,true,"price, ""discounted""",200,\n',
+            'http_reqs,1700000001,1,,false,"price, unavailable",503,\n',
+        )
+
+        success = results['price, "discounted"']
+        self.assertEqual(success[KPISet.RESP_CODES], {"200": 1})
+        self.assertEqual(success[KPISet.SUCCESSES], 1)
+
+        failure = results["price, unavailable"]
+        self.assertEqual(failure[KPISet.RESP_CODES], {"503": 1})
+        self.assertEqual(failure[KPISet.FAILURES], 1)
+        self.assertEqual(failure[KPISet.ERRORS][0]["msg"], "Response code: 503")
+
+    def test_read_request_with_large_csv_field(self):
+        long_name = "a" * 140000
+        results = self.read_request_results(
+            f"http_reqs,1700000000,1,,true,{long_name},200,\n",
+        )
+
+        self.assertEqual(results[long_name][KPISet.RESP_CODES], {"200": 1})

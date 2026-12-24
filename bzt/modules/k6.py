@@ -13,6 +13,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 """
+import csv
+
 from bzt import TaurusConfigError, ToolError
 from bzt.modules import ScenarioExecutor
 from bzt.modules.console import ExecutorWidget
@@ -139,7 +141,11 @@ class K6LogReader(ResultsReader):
                 self.position['name'] = parts.index('name')
                 self.position['status'] = parts.index('status')
             elif line.startswith("http_reqs"):
-                parts = line.split(",")
+                try:
+                    parts = next(csv.reader([line]))
+                except csv.Error:
+                    # Keep reading rows that exceed Python's CSV field-size limit.
+                    parts = line.split(",")
                 if len(parts) > self.position['status']:
                     current_timestamp = int(parts[self.position['timestamp']])
                     if current_timestamp > self.previous_timestamp:
