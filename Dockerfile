@@ -164,6 +164,7 @@ RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python${PYTH
 #   libattr1 (attr):        CVE-2026-54371 (-> 1:2.5.2-1ubuntu0.1)
 #   coreutils:              CVE-2025-5278 (-> 9.4-3ubuntu6.3)
 #   libzstd1 (libzstd):     CVE-2026-124851 (-> 1.5.5+dfsg2-2ubuntu0.1)
+#   login, passwd (shadow): CVE-2026-150246 (-> 1:4.13+dfsg1-4ubuntu3.4)
 # libp11-kit0, libattr1, coreutils and libzstd1 (and also libgcrypt20 / the ncurses libs) ship in the
 # ubuntu:24.04 base image at exactly the flagged versions and are not reinstalled by any earlier
 # apt-get install, so a plain rebuild never picks up their fixes -- only an explicit --only-upgrade
@@ -216,6 +217,8 @@ RUN apt-get update && \
         libp11-kit0 \
         libattr1 \
         coreutils \
+        login \
+        passwd \
         libzstd1 && \
     rm -rf /var/lib/apt/lists/*
 
@@ -392,9 +395,9 @@ RUN npm install newman --prefix /tmp/newman-check --silent \
  && NEWMAN_VERSION=$(node -p "require('/tmp/newman-check/node_modules/newman/package.json').version") \
  && rm -rf /tmp/newman-check \
  && if [ "$NEWMAN_VERSION" = "6.2.3" ] && [ ! -f /root/.bzt/newman/package.json ]; then \
-        echo "Applying Newman dependency overrides for CVE fix (node-forge, flatted, handlebars, lodash, uuid, underscore, qs, jose)" \
+        echo "Applying Newman dependency overrides for CVE fix (node-forge, flatted, handlebars, lodash, uuid, underscore, qs, jose, semver)" \
      && mkdir -p /root/.bzt/newman \
-     && printf '{\n  "overrides": {\n    "node-forge": "^1.4.0",\n    "flatted": "^3.4.2",\n    "handlebars": "^4.7.10",\n    "lodash": "^4.18.1",\n    "uuid": "^11.1.1",\n    "qs": "^6.16.0",\n    "jose": "^4.15.5",\n    "httpntlm": {\n      "underscore": "^1.13.8"\n    }\n  }\n}\n' > /root/.bzt/newman/package.json; \
+     && printf '{\n  "overrides": {\n    "node-forge": "^1.4.0",\n    "flatted": "^3.4.2",\n    "handlebars": "^4.7.10",\n    "lodash": "^4.18.1",\n    "uuid": "^11.1.1",\n    "qs": "^6.16.0",\n    "jose": "^4.15.5",\n    "httpntlm": {\n      "underscore": "^1.13.8"\n    },\n    "semver": "^7.8.6"\n  }\n}\n' > /root/.bzt/newman/package.json; \
     elif [ "$NEWMAN_VERSION" != "6.2.3" ]; then \
         echo "WARNING: Newman $NEWMAN_VERSION found (expected 6.2.3); skipping dependency overrides"; \
     fi
