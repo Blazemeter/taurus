@@ -318,8 +318,7 @@ modules:
     - most-important-lib.jar  #  a global way to specify required libraries
 ```
 
-<a name="gatling-versions"></a>
-## How to enable the use of Gatling 3.11+
+## How to enable the use of Gatling 3.11+ ## gatling-versions
 
 If you are using Gatling version 3.11 or higher, specify the version in your yml config.
 If you need to define settings for Maven (for example, memory increase) in these versions, 
