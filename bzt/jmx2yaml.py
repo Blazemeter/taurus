@@ -759,7 +759,7 @@ class JMXasDict(JMX):
 
                 match_no_prop = self._get_string_prop(extractor_element, 'BoundaryExtractor.match_number')
 
-                if match_no_prop and match_no_prop.isdigit():
+                if match_no_prop and (match_no_prop == "-1" or match_no_prop.isdigit()):
                     extractor_props["match-no"] = int(match_no_prop)
                 else:
                     self.log.warning("No match number found in %s, using default: 0", extractor_element.tag)

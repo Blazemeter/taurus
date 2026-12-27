@@ -397,6 +397,7 @@ scenarios:
 ```
 
 For boundary extractors, `match-no` defaults to `1` (the first match), and `default` defaults to `NOT_FOUND`.
+Using `match-no: -1` selects all matches and is preserved when converting the JMX back to YAML.
 
 You can choose `scope` for applying expressions. Possible value for targets are:
   - `all` - main sample and sub-samples
