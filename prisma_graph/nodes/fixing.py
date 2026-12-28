@@ -204,10 +204,18 @@ def _no_binaries(plan: PlannedFix, rows, what: str) -> str:
 
 
 # lines a recipe may change (added or removed); anything else in the diff fails the fix
+# (whole-line shapes, not keywords: a keyword such as `rbenv` or `deps.json` would also admit an
+# `rm` of a default gemspec or a new .deps.json sed; gitops.appeasement refuses those on any path)
+MARKER = r"^\s*# remove when"
+AND = r"(\s*&&\s*\\)?\s*$"
 CHANGE_PATTERNS = {
-    Recipe.DOTNET_SDK_BUMP: r"DOTNET_|deps\.json|# remove when",
-    Recipe.RUBY_VERSION_BUMP: r"RUBY_VERSION|gem install|want|rbenv|# remove when|Gem\.loaded_specs|^\s*&&\s*\\?\s*$",
-    Recipe.RUBY_GEM_INSTALL: r"gem install|want|rbenv|# remove when|Gem\.loaded_specs|^\s*&&\s*\\?\s*$",
+    Recipe.DOTNET_SDK_BUMP: r"^\s*ARG DOTNET_(SDK_VERSION|ASPNET_MIN)=\S+\s*$|^\s*DOTNET_SHA512=\"[0-9a-fA-F]+\"" + AND
+                            + "|" + MARKER,
+    Recipe.RUBY_VERSION_BUMP: r"^\s*ARG RUBY_VERSION=\S+\s*$|^\s*gem install [\w.-]+ -v \S+ --no-document" + AND
+                              + r"|^\s*rbenv rehash" + AND + r"|^\s*want = \{.*\};\s*\\\s*$|Gem\.loaded_specs|^\s*&&\s*\\?\s*$|"
+                              + MARKER,
+    Recipe.RUBY_GEM_INSTALL: r"^\s*gem install [\w.-]+ -v \S+ --no-document" + AND + r"|^\s*rbenv rehash" + AND
+                             + r"|^\s*want = \{.*\};\s*\\\s*$|Gem\.loaded_specs|^\s*&&\s*\\?\s*$|" + MARKER,
     Recipe.JARTOOL_BUMP: r"VERSION|REMOTE_PATH",
 }
 
@@ -249,8 +257,15 @@ def _check_agent_result(plan: PlannedFix, deps: Deps, wt: Path, allowed: str, ex
     if missing:
         raise appliers.ApplyError(f"edit agent result check: {allowed} does not contain {missing}")
     pattern = re.compile(CHANGE_PATTERNS[plan.recipe])
-    diff = [l for l in gitops.git(deps.run, wt, "diff", "HEAD", "--", allowed).splitlines()
-            if l[:1] in "+-" and not l.startswith(("+++", "---")) and l[1:].strip()]
+    changed = gitops.changed_lines(deps.run, wt, allowed)
+    diff = [sign + text for sign, text, _ in changed]
+    # an SDK bump may delete a dead .deps.json sed or move its target (SKILL.md .NET step 3); the
+    # appeasement check refuses any added line there that is more than a version change
+    sed = {sign + text for sign, text, inst in changed
+           if plan.recipe is Recipe.DOTNET_SDK_BUMP and gitops.DEPS_JSON.search(inst) and gitops.WRITES.search(inst)}
+    appeased = gitops.appeasement(changed) if Path(allowed).name.startswith("Dockerfile") else []
+    if appeased:
+        raise appliers.ApplyError("edit agent result check: " + "; ".join(appeased[:3]))
     # a comment line that records CVE ids is the Dockerfile's own convention (the per-gem / per-SDK
     # CVE notes) and changes nothing that runs: it may be added or extended, but every id on a
     # removed note must still be on an added one
@@ -259,7 +274,7 @@ def _check_agent_result(plan: PlannedFix, deps: Deps, wt: Path, allowed: str, ex
         if not CVE_COMMENT.match(l[1:]):
             return False
         return l[0] == "+" or set(CVE_ID.findall(l)) <= added_ids
-    stray = [l[1:].strip()[:80] for l in diff if not pattern.search(l[1:]) and not note_ok(l)]
+    stray = [l[1:].strip()[:80] for l in diff if not pattern.search(l[1:]) and not note_ok(l) and l not in sed]
     if stray:
         raise appliers.ApplyError(f"edit agent changed lines outside the recipe: {stray[:3]}")
 

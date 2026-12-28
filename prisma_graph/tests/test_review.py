@@ -404,3 +404,43 @@ def test_temporary_fixes_the_appliers_wrote_carry_their_markers(tmp_path):
     # a new RUN that installs a gem with no marker above it is flagged
     new["Dockerfile"] += "\nRUN gem install json -v 2.19.9\n"
     assert [w for _, _, w in review.missing_markers(dict(REPO_FILES), new, dirs)] == ["new temporary RUN step"]
+
+
+# ---------------------------------------------------------------- appeasement in an accepted change
+
+ROSLYN_SED = "[ -f \"$f\" ] && sed -i 's/17\\.10\\.41/17.14.28/g' \"$f\" || true; \\"
+
+
+def committed_dockerfile_fix(repo, llm):
+    """committed_fix, with a Dockerfile edit in the same commit (so a Dockerfile comment applies)."""
+    state, deps = committed_fix(repo, llm)
+    wt = Path(state.worktree)
+    (wt / "Dockerfile").write_text((wt / "Dockerfile").read_text().replace("ARG RUBY_VERSION=3.4.13",
+                                                                           "ARG RUBY_VERSION=3.4.14"))
+    git(wt, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qa", "--amend", "--no-edit")
+    return state.model_copy(update={"fix_commit": git(wt, "rev-parse", "HEAD").strip()}), deps
+
+
+@pytest.mark.parametrize("old, new", [
+    ("    rbenv rehash && \\", "    rm -f $(gem env gemdir)/specifications/default/json-2.9.1.gemspec && \\\n"
+                              "    rbenv rehash && \\"),
+    ("    done\n", "    done\nRUN sed -i 's/8\\.0\\.1/8.0.9/g' /usr/share/dotnet/sdk/8.0.426/x/dotnet-format.deps.json\n"),
+    ("# Set up Ruby alternatives", "RUN perl -pi -e 's/^Version: 1.0$/Version: 2.0/' /var/lib/dpkg/status\n"
+                                   "# Set up Ruby alternatives"),
+], ids=["default-gemspec-rm", "new-deps-json-sed", "dpkg-status-rewrite"])
+def test_an_accepted_review_change_that_appeases_the_scanner_is_not_applied(repo, old, new):
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old=old, new=new),
+                                AIMessage(content="DONE: as suggested")]})
+    state, deps = committed_dockerfile_fix(repo, llm)
+    out = review.apply_review(accepted(state, comment("r1", file="Dockerfile", decision="change")), deps)
+    assert out["review"][0].outcome.startswith("not applied: RuntimeError: diff guard: appeasement")
+    assert "fix_commit" not in out and git(state.worktree, "status", "--porcelain").strip() == ""
+
+
+def test_an_accepted_review_change_may_move_an_existing_deps_json_sed_target(repo):
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old=ROSLYN_SED,
+                                     new=ROSLYN_SED.replace("17.14.28", "17.14.30")),
+                                AIMessage(content="DONE: target raised")]})
+    state, deps = committed_dockerfile_fix(repo, llm)
+    out = review.apply_review(accepted(state, comment("r1", file="Dockerfile", decision="change")), deps)
+    assert out["review"][0].outcome.startswith("applied") and out["fix_commit"] != state.fix_commit

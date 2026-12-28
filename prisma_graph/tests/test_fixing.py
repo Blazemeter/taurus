@@ -780,3 +780,74 @@ def test_build_20_replay_semver_at_two_paths_is_one_fix_and_two_cves_fixed(repo)
     body = notify.slack_message(state, "Blazemeter/taurus", {})[0][0]["text"]["text"]
     assert "2 fixable -> 2 CVEs fixed" in body and "CVE-2026-137201" in body and "CVE-2026-150246" in body
     assert "• *semver* 7.5.4, 7.6.3 → 7.8.6" in body and body.count("CVE-2026-137201") == 1
+
+
+# ---------------------------------------------------------------- appeasement is refused in code
+
+GEMSPEC_RM = "    rm -f /usr/local/rbenv/versions/3.4.14/lib/ruby/gems/3.4.0/specifications/default/json-2.9.1.gemspec && \\"
+DPKG_SED = "RUN sed -i 's/^Version: 2.9.1$/Version: 2.19.9/' /var/lib/dpkg/status"
+NEW_DEPS_SED = ("RUN sed -i 's/8\\.0\\.1/8.0.9/g' "
+                "/usr/share/dotnet/sdk/${DOTNET_SDK_VERSION}/DotnetTools/dotnet-format/dotnet-format.deps.json")
+EXTRA_DEPS_FILE = "      /usr/share/dotnet/sdk/${DOTNET_SDK_VERSION}/Roslyn/bincore/extra.deps.json \\"
+ROSLYN_SED = "[ -f \"$f\" ] && sed -i 's/17\\.10\\.41/17.14.28/g' \"$f\" || true; \\"
+FOR_LIST = "      /usr/share/dotnet/sdk/${DOTNET_SDK_VERSION}/Roslyn/bincore/csc.deps.json \\"
+SDK_SHA = "f" * 128
+
+
+def ruby_bump_with(extra):
+    return FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13",
+                                      new="ARG RUBY_VERSION=3.4.14"), *extra, AIMessage(content="DONE: bumped")]})
+
+
+@pytest.mark.parametrize("extra", [
+    call("replace_in_file", path="Dockerfile", old="    rbenv rehash && \\", new=GEMSPEC_RM + "\n    rbenv rehash && \\"),
+    call("replace_in_file", path="Dockerfile", old="# Set up Ruby alternatives", new=DPKG_SED + "\n# Set up Ruby alternatives"),
+], ids=["default-gemspec-rm", "dpkg-status-sed"])
+def test_the_edit_agent_cannot_delete_a_default_gemspec_or_rewrite_dpkg_status(repo, extra):
+    deps = deps_for(repo, llm=ruby_bump_with([extra]))
+    state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "failed" and "appeasement" in a.detail
+
+
+def dotnet_world():
+    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
+    http = FakeHttp()
+    url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.428/dotnet-sdk-8.0.428-linux-x64.tar.gz"
+    http.on("GET", r"release-metadata/8\.0/releases\.json$", FakeResponse(body={"releases": [
+        {"release-version": "8.0.34", "aspnetcore-runtime": {"version": "8.0.34"},
+         "sdk": {"version": "8.0.428", "files": [{"name": "dotnet-sdk-linux-x64.tar.gz", "url": url,
+                                                   "hash": SDK_SHA}]}}]}))
+    return http
+
+
+def dotnet_bump(repo, extra):
+    old_sha = next(l.split('"')[1] for l in REPO_FILES["Dockerfile"].splitlines() if "DOTNET_SHA512=" in l)
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG DOTNET_SDK_VERSION=8.0.426",
+                                     new="ARG DOTNET_SDK_VERSION=8.0.428"),
+                                call("replace_in_file", path="Dockerfile", old="ARG DOTNET_ASPNET_MIN=8.0.32",
+                                     new="ARG DOTNET_ASPNET_MIN=8.0.34"),
+                                call("replace_in_file", path="Dockerfile", old=old_sha, new=SDK_SHA),
+                                *extra, AIMessage(content="DONE: SDK 8.0.428")]})
+    deps = make_deps(http=dotnet_world(), run=Shell(), llm=llm)
+    deps.repo_root = repo
+    state = prepared(repo, deps, plan(Recipe.DOTNET_SDK_BUMP, "system.text.json", "8.0.428",
+                                      fix_type=FixType.DOTNET_SDK))
+    return fixing.apply_fixes(state, deps)["applied"][0]
+
+
+def test_a_dotnet_sdk_bump_may_move_an_existing_deps_json_sed_target(repo):
+    a = dotnet_bump(repo, [call("replace_in_file", path="Dockerfile", old=ROSLYN_SED,
+                                new=ROSLYN_SED.replace("17.14.28", "17.14.30"))])
+    assert a.outcome == "applied", a.detail
+
+
+@pytest.mark.parametrize("extra", [
+    call("replace_in_file", path="Dockerfile", old="    done\n", new="    done\n" + NEW_DEPS_SED + "\n"),
+    call("replace_in_file", path="Dockerfile", old=FOR_LIST, new=FOR_LIST + "\n" + EXTRA_DEPS_FILE),
+    call("replace_in_file", path="Dockerfile", old=ROSLYN_SED,
+         new=ROSLYN_SED.replace("|| true;", "&& sed -i 's/8\\.0\\.1/8.0.9/g' \"$f\" || true;")),
+], ids=["new-sed", "sed-on-one-more-file", "second-expression"])
+def test_a_dotnet_sdk_bump_cannot_add_or_extend_a_deps_json_sed(repo, extra):
+    a = dotnet_bump(repo, [extra])
+    assert a.outcome == "failed" and "appeasement" in a.detail and ".deps.json" in a.detail
