@@ -205,8 +205,8 @@ def _trees(fix: AppliedFix, plan: PlannedFix, deps: Deps) -> Tuple[str, ...]:
 
 
 def _check_fix(fix: AppliedFix, plan: PlannedFix, inventory: Dict[str, List[str]], ruby_line: str) -> FixVerdict:
-    base = dict(group=fix.group, recipe=fix.recipe, package=plan.package, old_version=plan.version,
-                target_version=fix.target_version, cves=fix.cves)
+    base = dict(group=plan.group, recipe=fix.recipe, package=plan.package, old_version=plan.version,
+                target_version=fix.target_version, cves=plan.cves)
     if fix.recipe is Recipe.RUBY_GEM_INSTALL:
         wanted = f"{plan.package}={fix.target_version}"
         if ruby_line and re.search(rf"(?:^|\s){re.escape(wanted)}(?:\s|$)", ruby_line):
@@ -236,9 +236,9 @@ def decision_gate(state: RunState, deps: Deps) -> dict:
     gate = GateResult(outcome="inconclusive")
     ruby_line = state.ruby_check
 
-    # check 1
-    gate.fixes = [_check_fix(fix, plans[fix.group], inventory, ruby_line.removeprefix("Ruby CVE check OK: "))
-                  for fix in landed]
+    # check 1, for every copy an edit covers (a merged plan: one verdict per covered group)
+    gate.fixes = [_check_fix(fix, part, inventory, ruby_line.removeprefix("Ruby CVE check OK: "))
+                  for fix in landed for part in plans[fix.group].parts()]
 
     # check 2: CVEs not flagged on that package at baseline, brought in by this run's edits
     base_cves = {(f.cve_id, f.package) for f in state.findings}
@@ -348,8 +348,8 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
     Returns (findings, log lines, disproved): one line per package whose rebuild conclusion the scan
     disproved (it was rebuild-clearable or inconclusive and did not clear) - write_lesson's input."""
     build = state.branch_build.number if state.branch_build else None
-    edited = {(a.package, p.path) for a in state.applied if a.outcome == "applied"
-              for p in state.fix_plan if p.group == a.group}
+    edited = {(a.package, part.path) for a in state.applied if a.outcome == "applied"
+              for p in state.fix_plan if p.group == a.group for part in p.parts()}
     out, moved, disproved = [], {}, {}
 
     def relabel(f, c, why, label, **extra):
@@ -450,8 +450,8 @@ def _mark(state: RunState, gate: GateResult) -> List[Finding]:
 
 
 def _relabel(state: RunState, label: Label, why: str) -> List[Finding]:
-    plans = {p.group: set(p.cves) for p in state.fix_plan}
-    landed = {a.group for a in state.applied if a.outcome == "applied"}
+    plans = {part.group: set(part.cves) for p in state.fix_plan for part in p.parts()}
+    landed = {k for a in state.applied if a.outcome == "applied" for k in a.keys}
     out = []
     for f in state.findings:
         c = f.classification

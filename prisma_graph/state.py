@@ -187,8 +187,18 @@ class Recipe(str, Enum):
     JARTOOL_BUMP = "jartool-bump"                  # JarTool VERSION / REMOTE_PATH
 
 
+class Covered(BaseModel):
+    """One plan group (package copy) a merged PlannedFix covers."""
+    group: str
+    version: str
+    path: str
+    cves: List[str]
+
+
 class PlannedFix(BaseModel):
-    """One package-level fix the plan step decided to apply."""
+    """One edit the plan step decided to apply. Groups whose fixes are the same edit (same recipe,
+    package, target and location, e.g. one npm override for two copies) are merged into one entry:
+    `covers` then lists every group it covers, this entry's own first; empty for a single group."""
     group: str
     fix_type: FixType
     package: str
@@ -199,6 +209,18 @@ class PlannedFix(BaseModel):
     target_version: str
     reason: str
     lesson: Optional[str] = None
+    covers: List[Covered] = Field(default_factory=list)
+
+    @property
+    def keys(self) -> List[str]:
+        return [c.group for c in self.covers] or [self.group]
+
+    def parts(self) -> List["PlannedFix"]:
+        """One single-group view per covered group (itself when nothing was merged)."""
+        if not self.covers:
+            return [self]
+        return [self.model_copy(update={"group": c.group, "version": c.version, "path": c.path, "cves": c.cves,
+                                        "covers": []}) for c in self.covers]
 
 
 class AppliedFix(BaseModel):
@@ -211,6 +233,11 @@ class AppliedFix(BaseModel):
     outcome: Literal["applied", "failed"]
     files: List[str] = Field(default_factory=list)
     detail: str = ""
+    groups: List[str] = Field(default_factory=list)     # every plan group the edit covers (PlannedFix.keys)
+
+    @property
+    def keys(self) -> List[str]:
+        return self.groups or [self.group]
 
 
 class ReviewComment(BaseModel):

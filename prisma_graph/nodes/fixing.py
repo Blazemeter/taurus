@@ -20,7 +20,7 @@ from prisma_graph.evidence.runtimes import DOTNET_RELEASES, dotnet_sdk_version, 
 from prisma_graph.fixes import appliers, gitops, targets
 from prisma_graph.fixes.edit_agent import AgentTools, run_edit_agent
 from prisma_graph.nodes.evidence import _err
-from prisma_graph.nodes.plan import LESSONS
+from prisma_graph.nodes.plan import LESSONS, edit_target
 from prisma_graph.state import AppliedFix, Label, PlannedFix, Recipe, RunState
 
 AGENT_RECIPES = {Recipe.DOTNET_SDK_BUMP, Recipe.RUBY_VERSION_BUMP, Recipe.RUBY_GEM_INSTALL, Recipe.JARTOOL_BUMP}
@@ -57,28 +57,41 @@ def apply_fixes(state: RunState, deps: Deps) -> dict:
     wt = Path(state.worktree)
     applied: List[AppliedFix] = []
     log, caveats = [], []
+    tool_dirs = deps.config.evidence.npm_tool_dirs
+    done = {}           # edit_target -> the AppliedFix of this run that made that edit
     for plan in sorted(state.fix_plan, key=lambda p: _severity(p, state)):
         before = set(gitops.changed_files(deps.run, wt))
         allowed = appliers.FILE_FOR[plan.recipe]
         snapshot = {f: (wt / f).read_bytes() for f in sorted(before | {allowed}) if (wt / f).exists()}
         package = "setuptools" if plan.recipe is Recipe.SETUPTOOLS_PIN else plan.package
+        target = edit_target(plan.recipe, plan.package, plan.path, tool_dirs)
+        fix = dict(group=plan.group, recipe=plan.recipe, package=package, target_version=plan.target_version,
+                   cves=plan.cves, groups=plan.keys)
         try:
             files, detail, extra = _apply_one(plan, state, deps, wt)
             violations = gitops.guard_diff(deps.run, wt, [allowed] + sorted(before), deps.config.fixes.diff_budget_lines)
             if violations:
                 raise appliers.ApplyError("diff guard: " + "; ".join(violations))
-            applied.append(AppliedFix(group=plan.group, recipe=plan.recipe, package=package,
-                                      target_version=plan.target_version, cves=plan.cves, outcome="applied",
-                                      files=files, detail=detail))
+            applied.append(AppliedFix(**fix, outcome="applied", files=files, detail=detail))
+            done.setdefault(target, applied[-1])
             log.append(f"apply_fixes: {package} -> {plan.target_version}: {detail}")
             caveats += extra
+        except appliers.AlreadySet as exc:
+            _restore(deps, wt, snapshot, before)
+            earlier = done.get(target)
+            if earlier is None:     # the value was on master before this run
+                applied.append(AppliedFix(**fix, outcome="failed", detail=_err(exc)))
+                log.append(f"apply_fixes: {package} NOT applied - {_err(exc)}")
+                continue
+            # an earlier fix of this run already made this edit: the same edit, so applied
+            detail = f"the same edit as an earlier fix of this run ({earlier.detail})"
+            applied.append(AppliedFix(**fix, outcome="applied", files=earlier.files, detail=detail))
+            log.append(f"apply_fixes: {package} -> {plan.target_version}: {detail}")
         except Exception as exc:  # noqa: BLE001 - one fix failing must not sink the others
             _restore(deps, wt, snapshot, before)
-            applied.append(AppliedFix(group=plan.group, recipe=plan.recipe, package=package,
-                                      target_version=plan.target_version, cves=plan.cves, outcome="failed",
-                                      detail=_err(exc)))
+            applied.append(AppliedFix(**fix, outcome="failed", detail=_err(exc)))
             log.append(f"apply_fixes: {package} NOT applied - {_err(exc)}")
-    findings = _mark(state, {a.group: a for a in applied if a.outcome == "failed"}, Label.INCONCLUSIVE,
+    findings = _mark(state, _by_key(a for a in applied if a.outcome == "failed"), Label.INCONCLUSIVE,
                      "fix could not be applied: ")
     update = {"applied": applied, "findings": findings, "log": log, "caveats": caveats}
     if not any(a.outcome == "applied" for a in applied):
@@ -87,6 +100,11 @@ def apply_fixes(state: RunState, deps: Deps) -> dict:
         update.update({"worktree": None, "fix_branch": None})
         log.append(f"apply_fixes: nothing applied; removed the empty branch {state.fix_branch}")
     return update
+
+
+def _by_key(fixes) -> dict:
+    """{plan group: AppliedFix} for every group each fix covers."""
+    return {k: a for a in fixes for k in a.keys}
 
 
 def _restore(deps: Deps, wt: Path, snapshot: dict, before: set) -> None:
@@ -118,8 +136,9 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
         name = npm_name_from_path(plan.path) or plan.package
         return (*appliers.npm_override(wt, tool_dir, name, plan.target_version, current), [])
     if r is Recipe.OS_ONLY_UPGRADE:
+        versions = {p.version for p in plan.parts()}
         rows = [f for f in state.findings if f.classification and f.classification.binaries
-                and f.package == plan.package and f.version == plan.version]
+                and f.package == plan.package and f.version in versions]
         binaries = sorted({b for f in rows for b in f.classification.binaries})
         if not binaries:
             raise appliers.ApplyError("no binary package names recorded for this source (OS gate evidence)")
@@ -133,8 +152,9 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
         return files, detail, ([f"--only-upgrade block has dead names (apt cannot resolve them): {', '.join(dead)}"]
                                if dead else [])
     if r in AGENT_RECIPES:
+        versions = {p.version for p in plan.parts()}
         fixed = sorted({v for f in state.findings if f.classification and f.package == plan.package
-                        and f.version == plan.version for v in f.classification.fixed_versions})
+                        and f.version in versions for v in f.classification.fixed_versions})
         return _agent(plan, deps, wt, fixed)
     raise appliers.ApplyError(f"no applier for {r.value}")
 
@@ -329,7 +349,7 @@ def unit_tests(state: RunState, deps: Deps) -> dict:
         return {"tests_passed": True, "caveats": [msg],
                 "log": [f"unit_tests: passed - no test fails only with the fix; {msg}"]}
     tail = f"{result.why}; {tail}"
-    applied = {a.group: a for a in state.applied if a.outcome == "applied"}
+    applied = _by_key(a for a in state.applied if a.outcome == "applied")
     findings = _mark(state, applied, Label.NOT_LANDED, "rejected by the unit tests: ")
     if os.environ.get("BUILD_URL"):     # SKILL.md step 10: a CI workspace is wiped, do not claim it was kept
         where = "the worktree could not be preserved for investigation (CI run)"
@@ -355,7 +375,7 @@ def coverage_gate(state: RunState, deps: Deps) -> dict:
                 "log": [f"coverage_gate: invalid - {invalid}"]}
     text = f"base {results['base']}% -> branch {results['branch']}%"
     if results["branch"] < results["base"]:
-        applied = {a.group: a for a in state.applied if a.outcome == "applied"}
+        applied = _by_key(a for a in state.applied if a.outcome == "applied")
         return {"coverage": text, "findings": _mark(state, applied, Label.NOT_LANDED, f"coverage gate ({text}): "),
                 "stop_reason": f"coverage drops ({text}): codecov/project would block the PR; "
                 "add or extend a unit test before pushing", "log": [f"coverage_gate: DROP {text}"]}

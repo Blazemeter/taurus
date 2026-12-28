@@ -18,11 +18,12 @@ from pydantic import BaseModel
 
 from prisma_graph.classify import DEFER_LABELS, RECIPES_FOR
 from prisma_graph.deps import Deps
-from prisma_graph.evidence.npm import tool_dir_of, tool_dir_overrides
+from prisma_graph.evidence.npm import npm_name_from_path, tool_dir_of, tool_dir_overrides
+from prisma_graph.evidence.pypi_osv import normalize_pypi
 from prisma_graph.evidence.versions import compare, fixing_version, major, parse
 from prisma_graph.llm import structured
 from prisma_graph.nodes.evidence import _err
-from prisma_graph.state import Bucket, Finding, FixType, Label, PlannedFix, Recipe, RunState
+from prisma_graph.state import Bucket, Covered, Finding, FixType, Label, PlannedFix, Recipe, RunState
 
 LESSONS = Path(__file__).resolve().parents[1] / "lessons_learned.md"
 NODE = "plan_fixes"
@@ -255,6 +256,38 @@ def validate(decision: Optional[Decision], rows: List[Finding], facts: Optional[
     return "apply", None, planned, decision.reason
 
 
+def edit_target(recipe: Recipe, package: str, path: str, tool_dirs: Dict[str, List[str]]) -> Tuple[str, str, str]:
+    """(recipe, what is edited, where): two plans with the same target and the same edit_target
+    make the same edit (one override for two copies of a package, one --only-upgrade entry for
+    one source at two versions, one pin for two copies)."""
+    if recipe is Recipe.NPM_OVERRIDE:
+        return recipe.value, npm_name_from_path(path) or package, tool_dir_of(path, tool_dirs) or path
+    if recipe is Recipe.SETUPTOOLS_PIN:
+        return recipe.value, "setuptools", ""
+    if recipe in (Recipe.REQUIREMENTS_PIN, Recipe.PIP_CONSTRAINT):
+        return recipe.value, normalize_pypi(package), ""
+    if recipe is Recipe.JARTOOL_BUMP:
+        return recipe.value, package, path
+    return recipe.value, package, ""
+
+
+def merge_same_edits(plan: List[PlannedFix], tool_dirs: Dict[str, List[str]]) -> List[PlannedFix]:
+    """One entry per edit: plans that make the same edit (same edit_target and target version)
+    become one entry carrying the union of their CVEs and every group it covers, so each
+    covered row gets the edit's outcome and the decision gate checks every copy."""
+    merged: Dict[Tuple[str, str, str, str], PlannedFix] = {}
+    for p in plan:
+        key = (*edit_target(p.recipe, p.package, p.path, tool_dirs), p.target_version)
+        first = merged.get(key)
+        if first is None:
+            merged[key] = p
+            continue
+        covers = first.covers or [Covered(group=first.group, version=first.version, path=first.path, cves=first.cves)]
+        covers = covers + [Covered(group=p.group, version=p.version, path=p.path, cves=p.cves)]
+        merged[key] = first.model_copy(update={"covers": covers, "cves": sorted(set(first.cves) | set(p.cves))})
+    return list(merged.values())
+
+
 def norm_title(title: str) -> str:
     """A lesson title compared loosely: no leading #, bold marks, backticks or final period; case
     and spacing ignored."""
@@ -341,9 +374,11 @@ def plan_fixes(state: RunState, deps: Deps) -> dict:
             f = f.model_copy(update={"classification": f.classification.model_copy(update={
                 "label": label, "note": "; ".join(x for x in (f.classification.note, text) if x)})})
         out.append(f)
+    plan = merge_same_edits(plan, deps.config.evidence.npm_tool_dirs)
     log = [f"plan_fixes: {len(ids)} packages - " + ", ".join(f"{k} {v}" for k, v in sorted(tally.items()))]
     for p in plan:
-        log.append(f"plan_fixes: apply {p.recipe.value} {p.package} -> {p.target_version} ({', '.join(p.cves)})")
+        copies = f"; one edit for {len(p.covers)} copies" if p.covers else ""
+        log.append(f"plan_fixes: apply {p.recipe.value} {p.package} -> {p.target_version} ({', '.join(p.cves)}{copies})")
     for line in conflicts:
         log.append(f"plan_fixes: the evidence contradicts a lesson - {line}")
     log += dropped

@@ -259,3 +259,46 @@ def test_a_cve_whose_evidence_differs_carries_its_own():
     llm = FakeLLM({"plan_fixes": {"decisions": []}})
     run(llm, a, b)
     assert "only this CVE's resolution" in llm.calls[0][1][1][1]
+
+
+# ---------------------------------------------------------------- build #20: one plan entry per edit
+
+def _ready(f):
+    return f.model_copy(update={"classification": f.classification.model_copy(update={"pending": []})})
+
+
+def _apply_all(n, recipe, target):
+    return FakeLLM({"plan_fixes": {"decisions": [{"group": f"g{i + 1}", "action": "apply", "recipe": recipe,
+                                                 "target_version": target, "reason": "r"} for i in range(n)]}})
+
+
+def test_one_os_source_at_two_versions_is_one_plan_entry_covering_both():
+    dpkg = "/var/lib/dpkg/status"
+    a = _ready(row(dpkg, "shadow", "1:4.13+dfsg1-4ubuntu3.2", "fixed in 1:4.13+dfsg1-4ubuntu3.4", "CVE-A"))
+    b = _ready(row(dpkg, "shadow", "1:4.13+dfsg1-4ubuntu3.3", "fixed in 1:4.13+dfsg1-4ubuntu3.4", "CVE-B"))
+    out, _ = run(_apply_all(2, "os-only-upgrade", "1:4.13+dfsg1-4ubuntu3.4"), a, b)
+    [p] = out["fix_plan"]
+    assert p.cves == ["CVE-A", "CVE-B"] and len(p.keys) == 2
+    assert [(x.version, x.cves) for x in p.parts()] == [("1:4.13+dfsg1-4ubuntu3.2", ["CVE-A"]),
+                                                       ("1:4.13+dfsg1-4ubuntu3.3", ["CVE-B"])]
+    applies = [l for l in out["log"] if l.startswith("plan_fixes: apply")]
+    assert applies == ["plan_fixes: apply os-only-upgrade shadow -> 1:4.13+dfsg1-4ubuntu3.4 (CVE-A, CVE-B; "
+                       "one edit for 2 copies)"]
+
+
+def test_different_targets_or_tool_dirs_stay_separate_entries():
+    from prisma_graph.nodes.plan import merge_same_edits
+    from prisma_graph.state import FixType, PlannedFix
+    newman = "/root/.bzt/newman/node_modules/semver"
+    mocha = "/root/.bzt/selenium-taurus/mocha/node_modules/semver"
+
+    def p(path, target, version="7.6.3"):
+        return PlannedFix(group=f"npm|semver|{version}|{path}", fix_type=FixType.NPM_OVERRIDE_NEWMAN, package="semver",
+                          version=version, path=path, cves=["CVE-1"], recipe=Recipe.NPM_OVERRIDE,
+                          target_version=target, reason="r")
+    dirs = make_deps().config.evidence.npm_tool_dirs
+    assert len(merge_same_edits([p(newman, "7.8.6"), p(mocha, "7.8.6")], dirs)) == 2
+    assert len(merge_same_edits([p(newman, "7.8.6"), p(newman, "7.8.7", "7.5.4")], dirs)) == 2
+    [one] = merge_same_edits([p(newman, "7.8.6"), p(newman.replace("semver", "postman-collection/node_modules/semver"),
+                                                    "7.8.6", "7.5.4")], dirs)
+    assert len(one.keys) == 2 and one.cves == ["CVE-1"]

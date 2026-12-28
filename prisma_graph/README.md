@@ -35,7 +35,7 @@ rebuild-clearable against an entry there. It replaces the skill's `vulnerability
 skill is retired).
 
 Model steps: `judge_rebuild` (rebuild-clearable, needs a fix or inconclusive, per package, from the
-evidence steps' facts and the lessons; checked in code), `plan_fixes` (apply or defer, per package, from every CVE's own fixed versions; every answer is checked in code, and a target must reach the fix of each CVE in the package; it flags a lesson whose stated facts the evidence contradicts, for `write_lesson`), `review_fix` /
+evidence steps' facts and the lessons; checked in code), `plan_fixes` (apply or defer, per package, from every CVE's own fixed versions; every answer is checked in code, and a target must reach the fix of each CVE in the package; packages whose fixes are the same edit, e.g. one override for two copies, become one plan entry that covers every copy; it flags a lesson whose stated facts the evidence contradicts, for `write_lesson`), `review_fix` /
 `triage_review` (independent review with read-only tools, then change / keep), and
 `edit_fix` (the edit agent for .NET / Ruby / JarTool recipes: read files, replace text in the
 one allowed file, GET allowlisted hosts; no shell). All run on any model with structured

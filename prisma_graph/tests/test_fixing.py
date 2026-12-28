@@ -611,3 +611,100 @@ def test_the_base_run_uses_the_branch_fork_point_not_todays_master(repo):
     git(repo, "fetch", "-q", "origin")
     assert fixing.unit_tests(state, deps)["tests_passed"]
     assert seen == [fork]
+
+
+# ---------------------------------------------------------------- build #20: one edit for two copies
+
+NEWMAN = "/root/.bzt/newman/node_modules"
+SEMVER_A, SEMVER_B = f"{NEWMAN}/semver", f"{NEWMAN}/postman-collection/node_modules/semver"
+DPKG = "/var/lib/dpkg/status"
+SHADOW_OLD, SHADOW_NEW = "1:4.13+dfsg1-4ubuntu3.2", "1:4.13+dfsg1-4ubuntu3.4"
+
+
+def _newman_http(http=None):
+    from prisma_graph.tests.fakes import FakeHttp, npm_registry
+    return npm_registry(http or FakeHttp(), "newman", ["6.2.3"])
+
+
+def test_an_edit_an_earlier_fix_of_this_run_made_is_applied_not_already_on_master(repo):
+    """Safety net: two unmerged plans for one override - the second finds it set by the first."""
+    deps = make_deps(run=Shell(), http=_newman_http())
+    deps.repo_root = repo
+    npm = dict(fix_type=FixType.NPM_OVERRIDE_NEWMAN, cves=["CVE-2026-137201"])
+    state = prepared(repo, deps, plan(Recipe.NPM_OVERRIDE, "semver", "7.8.6", SEMVER_A, version="7.6.3", **npm),
+                     plan(Recipe.NPM_OVERRIDE, "semver", "7.8.6", SEMVER_B, version="7.5.4", **npm),
+                     plan(Recipe.NPM_OVERRIDE, "qs", "6.15.1", f"{NEWMAN}/qs", version="6.14.0", **npm))
+    out = fixing.apply_fixes(state, deps)
+    first, second, qs = out["applied"]
+    assert (first.outcome, second.outcome, qs.outcome) == ("applied", "applied", "failed")
+    assert second.detail.startswith("the same edit as an earlier fix of this run") and second.files == ["Dockerfile"]
+    assert "master already has this fix" in qs.detail      # on master before this run: still refused
+    text = (repo / ".worktrees" / state.fix_branch / "Dockerfile").read_text()
+    assert text.count('"semver": "^7.8.6"') == 1
+
+
+def test_build_20_replay_semver_at_two_paths_is_one_fix_and_two_cves_fixed(repo):
+    """Build #20: semver flagged at two Newman paths became two plans for one override; the second
+    apply said "master already has this fix", its row went inconclusive, and the run reported 1 CVE
+    fixed with semver also listed as blocked. Now: one plan entry, both rows applied and checked."""
+    from prisma_graph.classify import count
+    from prisma_graph.nodes import notify, plan as plan_node, report, verify
+    from prisma_graph.state import BranchBuild, PrKind, ScanRef, ScanStatus
+    from prisma_graph.tests.test_verify import IMAGE, console, twistcli, world
+
+    def rows(cve, pkg, ver, path, fix, typ, **upd):
+        f = Finding(cve_id=cve, severity="high", cvss=7.5, package=pkg, version=ver, fix_status=fix, path=path,
+                    raw={"packageType": typ})
+        c = classify(f)
+        return f.model_copy(update={"classification": c.model_copy(update={"pending": [], **upd})})
+
+    findings = [rows("CVE-2026-150246", "shadow", SHADOW_OLD, DPKG, f"fixed in {SHADOW_NEW}", "package",
+                     binaries=["login", "passwd"]),
+                rows("CVE-2026-137201", "semver", "7.6.3", SEMVER_A, "fixed in 7.8.6", "nodejs"),
+                rows("CVE-2026-137201", "semver", "7.5.4", SEMVER_B, "fixed in 7.8.6", "nodejs")]
+    decisions = [{"group": "g1", "action": "apply", "recipe": "os-only-upgrade", "target_version": SHADOW_NEW,
+                  "reason": "unpinned base-image binaries"}] + [
+                 {"group": g, "action": "apply", "recipe": "npm-override", "target_version": "7.8.6",
+                  "reason": "exact pins inside newman"} for g in ("g2", "g3")]
+    base_pkgs = [("package", "shadow", SHADOW_OLD, DPKG), ("nodejs", "semver", "7.6.3", SEMVER_A),
+                 ("nodejs", "semver", "7.5.4", SEMVER_B)]
+    after = [("package", "shadow", SHADOW_NEW, DPKG), ("nodejs", "semver", "7.8.6", SEMVER_A),
+             ("nodejs", "semver", "7.8.6", SEMVER_B)]
+    http = _newman_http(world(console(twistcli([], after)), base_pkgs=base_pkgs))
+    deps = make_deps(run=Shell({"docker run": lambda cmd, cwd: (0, "")}), http=http,
+                     llm=FakeLLM({"plan_fixes": {"decisions": decisions}}))
+    deps.repo_root = repo
+
+    planned = plan_node.plan_fixes(RunState(findings=findings), deps)
+    semver = [p for p in planned["fix_plan"] if p.package == "semver"]
+    assert len(planned["fix_plan"]) == 2 and len(semver) == 1 and len(semver[0].keys) == 2
+    assert sum(l.startswith("plan_fixes: apply npm-override semver") for l in planned["log"]) == 1
+
+    branch = fixing.prepare_branch(RunState(), deps)
+    state = RunState(findings=planned["findings"], fix_plan=planned["fix_plan"], fix_branch=branch["fix_branch"],
+                     worktree=branch["worktree"])
+    applied = fixing.apply_fixes(state, deps)
+    assert [a.outcome for a in applied["applied"]] == ["applied", "applied"]
+    assert all(f.classification.label is None for f in applied["findings"])
+    state = state.model_copy(update={**applied, "scan": ScanRef(image_url="blazemeter/taurus:unstable",
+                                                                status=ScanStatus.SUCCESS, build_number=400),
+                                     "branch_build": BranchBuild(number=700, image=IMAGE, result="SUCCESS")})
+
+    state = state.model_copy(update=verify.branch_scan(state, deps))
+    gated = verify.decision_gate(state, deps)
+    gate = gated["gate"]
+    assert gate.outcome == "passed"
+    assert sorted((v.package, v.old_version, v.verdict) for v in gate.fixes) == [
+        ("semver", "7.5.4", "landed"), ("semver", "7.6.3", "landed"), ("shadow", SHADOW_OLD, "landed")]
+    assert all(f.classification.fixed for f in gated["findings"])
+    state = state.model_copy(update=gated)
+    state = state.model_copy(update={"counts": count((f, f.classification) for f in state.findings)})
+    assert (state.counts.fixable, state.counts.fixed) == (2, 2)
+
+    text = "\n".join(report.report(state, deps)["log"])
+    assert "CVE-2026-137201: semver 7.6.3 -> 7.8.6" in text and "CVE-2026-150246: shadow" in text
+    assert "a fix exists but is blocked" not in text and "(1 CVE, inconclusive)" not in text
+    state = state.model_copy(update={"pr_number": 2080, "pr_url": "https://pr/2080", "pr_kind": PrKind.FIX,
+                                     "delivery": PrKind.FIX})
+    body = notify.slack_message(state, "Blazemeter/taurus", {})[0][0]["text"]["text"]
+    assert "2 CVEs fixed" in body and "CVE-2026-137201" in body and "CVE-2026-150246" in body

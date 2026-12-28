@@ -58,8 +58,12 @@ def _compatible_cap(version: str) -> str:
     return f"{parts[0]}.{int(parts[1]) + 1}"
 
 
+class AlreadySet(ApplyError):
+    """The target is already in the file: on master, or set by an earlier fix of this run."""
+
+
 def already_on_master(what: str, current: str, target: str) -> ApplyError:
-    return ApplyError(f"{what} is already {current}, at or above {target}: master already has this fix "
+    return AlreadySet(f"{what} is already {current}, at or above {target}: master already has this fix "
                       f"(the scanned image predates it; it clears on the next master build). Not lowering it.")
 
 
@@ -202,7 +206,7 @@ def os_only_upgrade(worktree: Path, binaries: List[str], source: str, cves: List
     names = [l.strip().rstrip("\\").replace("&&", "").strip() for l in lines[start + 1:end + 1]]
     new = [b for b in binaries if b not in names]
     if not new:
-        raise ApplyError(f"{', '.join(binaries)} already in the --only-upgrade list: the entry is not what is missing")
+        raise AlreadySet(f"{', '.join(binaries)} already in the --only-upgrade list: the entry is not what is missing")
     indent = re.match(r"\s*", lines[end]).group(0)
     lines[end:end] = [f"{indent}{b} \\\n" for b in new]
     entries = [i for i in range(mark) if re.match(r"#   \S", lines[i])]
