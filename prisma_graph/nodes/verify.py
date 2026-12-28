@@ -287,7 +287,12 @@ def decision_gate(state: RunState, deps: Deps) -> dict:
         gate.reason = "; ".join(parts)
         update = {"stop_reason": f"decision gate failed: {gate.reason}"}
     elif gate.of("landed"):
-        gate.outcome, gate.reason = "passed", f"{len(gate.of('landed'))} fix(es) verified gone; no new CVE from the edits"
+        # one edit can cover several copies (one verdict each): count edits and distinct CVEs, not verdicts
+        done = {v.group for v in gate.of("landed")}
+        edits = sum(1 for fix in landed if done & set(plans[fix.group].keys))
+        cves = len({cve for v in gate.of("landed") for cve in v.cves})
+        gate.outcome = "passed"
+        gate.reason = f"{edits} edit(s) verified, old version gone for {cves} CVE(s); no new CVE from the edits"
         update = {}
     elif gate.of("runtime-patched"):
         gate.outcome = "runtime-patch-only"

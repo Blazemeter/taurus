@@ -180,8 +180,19 @@ def test_rebuild_clearable_findings_get_an_r_only_pr_with_advice_never_a_trigger
     for state in (RunState(counts=counts(r=3)), RunState(gate=failed_gate(), counts=counts(r=3))):
         out = decide(state)
         assert out["delivery"] is PrKind.R_ONLY
-        assert "never triggers" in out["republish_note"] and "v1.16.40" in out["republish_note"]
+        assert "v1.16.40" in out["republish_note"] and "do not republish now" in out["republish_note"]
     assert all(a[0] in ("fetch", "tag") for a in calls)
+    monkeypatch.setattr(deliver.gitops, "git", lambda *a, **k: "")
+    assert "never triggers" in decide(RunState(counts=counts(r=3)))["republish_note"]
+
+
+def test_a_release_tag_on_master_drops_the_republish_advice_even_for_critical_findings(monkeypatch):
+    """SKILL.md: on a release tag the publish job never rebuilds `unstable` - do not recommend a republish."""
+    monkeypatch.setattr(deliver.gitops, "git", lambda run, cwd, *a, **k: "v1.16.40\n" if a[0] == "tag" else "")
+    note = decide(RunState(counts=counts(r=1), findings=[finding("CVE-5", label=Label.REBUILD_CLEARABLE,
+                                                                sev="critical")]))["republish_note"]
+    assert "do not republish now" in note and "v1.16.40" in note
+    assert "consider asking" not in note and "taurus-community-master" not in note
 
 
 def test_no_republish_advice_without_a_pr():
@@ -333,7 +344,7 @@ def fix_state(**kw):
     base = dict(delivery=PrKind.FIX, delivery_branch="CVE-fixes_2026-12-04", fix_branch="CVE-fixes_2026-12-04",
                 gate=passed_gate(), counts=counts(x=2, y=1), findings=findings,
                 branch_build=BranchBuild(number=700, result="SUCCESS"),
-                review_note="reviewed by `review_fix` on m (2 turns): 0 comment(s)")
+                review_note="reviewed by `review_fix` on m (2 turns): 0 comment(s)", recheck="done")
     return RunState(**{**base, **kw})
 
 
@@ -540,7 +551,9 @@ def test_report_lists_out_of_scope_manual_and_summary():
     assert "Not fixable now - a fix exists but is blocked (1 CVEs):" in text
     assert "ruby (1 CVE, major-jump): Only a new major version has the fix" in text
     assert "Not fixable in this repo: 1 (monitor only); criticals this run: 1 finding (jmeter-gatling)" in text
-    assert "report: 3 CVEs in the scan. Fixable now: 1 -> 1" in text
+    # SKILL.md step 19's headline: distinct CVEs, the deferred ruby CVE stays in X; the raw total never leads
+    assert "report: Fixable in taurus (this run): 2 detected -> 1 fixed (old version gone in branch scan #700)\n" in text
+    assert "in the scan" not in text and "not re-checked" not in text
 
 
 def test_report_says_what_to_change_for_a_broken_step():
@@ -665,3 +678,47 @@ def test_next_steps_are_numbered_from_one_and_need_a_pr_to_mention_a_merge():
     # an R-only PR without a lesson does not claim to carry one
     r_only = _steps(fix_state(gate=failed_gate(), delivery=PrKind.R_ONLY, pr_number=8))
     assert "carries the lesson" not in r_only[0] and r_only[1].startswith("1. Merge PR #8")
+
+
+# ---------------------------------------------------------------- reporting truth
+
+def test_a_failed_gate_lists_no_fixed_cve_and_says_the_landed_fixes_did_not_ship():
+    glob = verdict("not-landed").model_copy(update={"package": "glob", "cves": ["CVE-7"], "old_version": "10.4.5",
+                                                    "target_version": "10.5.0", "group": "g7"})
+    state = fix_state(gate=GateResult(outcome="failed", fixes=[verdict(), glob], reason="glob 10.4.5 still installed"),
+                      findings=[finding("CVE-1"), finding("CVE-7", label=Label.NOT_LANDED, pkg="glob")],
+                      delivery=None, counts=counts(x=2, y=0))
+    text = "\n".join(report.summary(state, deps_for()))
+    assert ("Fixable in taurus (this run): 2 detected -> 0 fixed (the decision gate failed: fixes for 1 CVE were "
+            "attempted and ship in no PR)") in text
+    assert "Fixed: none - the decision gate failed, so no fix ships" in text
+    assert "Attempted, did not ship (landed in the rejected branch build #700, not in any PR):" in text
+    assert text.count("CVE-1: urllib3") == 1 and "Fixed (in PR" not in text
+    assert "CVE-7: glob - not-landed" in text and "unlabelled" not in text
+
+
+def test_a_landed_cve_with_another_copy_still_open_is_not_listed_as_fixed():
+    state = fix_state()
+    state.findings.append(finding("CVE-1", pkg="requests"))
+    assert "Fixed (in PR" not in "\n".join(report.summary(state, deps_for()))
+
+
+def test_one_rebuild_copy_and_one_major_jump_copy_of_a_cve_is_not_r_anywhere():
+    """SKILL.md: R is what a rebuild actually clears; the major-jump copy keeps the CVE open."""
+    from prisma_graph.classify import count
+    from prisma_graph.outcomes import outcomes
+    rows = [finding("CVE-5", label=Label.REBUILD_CLEARABLE, pkg="libx", sev="critical"),
+            finding("CVE-5", label=Label.MAJOR_JUMP, pkg="jackson")]
+    state = RunState(findings=rows, counts=count((f, f.classification) for f in rows), recheck="done")
+    assert state.counts.rebuild_clearable == 0 and outcomes(state).rebuild == 0
+    out = decide(state)
+    assert out["delivery"] is None and out["republish_note"] == ""          # no R-only PR
+    text = "\n".join(report.summary(state, deps_for()))
+    assert "Rebuild-clearable" not in text
+    assert "by the rebuild" not in outcomes(state, use_scan=False).headline()   # the PR headline agrees
+
+
+def test_counts_that_were_never_re_checked_are_labelled_in_the_report():
+    state = RunState(findings=fix_state().findings, counts=counts(x=2), stop_reason="osv_recheck failed: down")
+    assert "(counts not re-checked: the run stopped before the pre-PR re-check)" in \
+        "\n".join(report.report(state, deps_for())["log"])

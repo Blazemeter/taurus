@@ -496,7 +496,8 @@ def test_full_run_with_push_and_branch_build_verifies_the_fix(repo):
     assert final.stop_reason is None and final.pushed and final.gate.outcome == "passed"
     assert f"refs/heads/{final.fix_branch}" in git(repo, "ls-remote", "origin")
     assert final.counts.fixed == 1 and final.counts.fixable == 1
-    assert any("Fixable now: 1 -> 1 gone in the branch scan" in l for l in final.log if l.startswith("report: "))
+    assert any(l.startswith("report: Fixable in taurus (this run): 1 detected -> 1 fixed (old version gone in branch "
+                            "scan #") for l in final.log)
     assert any(l.startswith("report: decision gate: passed") for l in final.log)
 
 
@@ -694,6 +695,8 @@ def test_build_20_replay_semver_at_two_paths_is_one_fix_and_two_cves_fixed(repo)
     gated = verify.decision_gate(state, deps)
     gate = gated["gate"]
     assert gate.outcome == "passed"
+    # three verdicts (one per copy), but two edits and two CVEs: the reason counts those, not verdicts
+    assert gate.reason.startswith("2 edit(s) verified, old version gone for 2 CVE(s)")
     assert sorted((v.package, v.old_version, v.verdict) for v in gate.fixes) == [
         ("semver", "7.5.4", "landed"), ("semver", "7.6.3", "landed"), ("shadow", SHADOW_OLD, "landed")]
     assert all(f.classification.fixed for f in gated["findings"])
@@ -702,9 +705,13 @@ def test_build_20_replay_semver_at_two_paths_is_one_fix_and_two_cves_fixed(repo)
     assert (state.counts.fixable, state.counts.fixed) == (2, 2)
 
     text = "\n".join(report.report(state, deps)["log"])
-    assert "CVE-2026-137201: semver 7.6.3 -> 7.8.6" in text and "CVE-2026-150246: shadow" in text
+    # each CVE once in the Fixed list, its old versions joined
+    assert "CVE-2026-137201: semver 7.5.4, 7.6.3 -> 7.8.6" in text and text.count("CVE-2026-137201: semver") == 1
+    assert "CVE-2026-150246: shadow" in text
+    assert "Fixable in taurus (this run): 2 detected -> 2 fixed" in text
     assert "a fix exists but is blocked" not in text and "(1 CVE, inconclusive)" not in text
     state = state.model_copy(update={"pr_number": 2080, "pr_url": "https://pr/2080", "pr_kind": PrKind.FIX,
                                      "delivery": PrKind.FIX})
     body = notify.slack_message(state, "Blazemeter/taurus", {})[0][0]["text"]["text"]
-    assert "2 CVEs fixed" in body and "CVE-2026-137201" in body and "CVE-2026-150246" in body
+    assert "2 fixable -> 2 CVEs fixed" in body and "CVE-2026-137201" in body and "CVE-2026-150246" in body
+    assert "• *semver* 7.5.4, 7.6.3 → 7.8.6" in body and body.count("CVE-2026-137201") == 1

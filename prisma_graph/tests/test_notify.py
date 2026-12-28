@@ -30,7 +30,7 @@ def test_a_fix_pr_lists_the_landed_cves_by_package():
     body, fallback = text(fix_pr(), JENKINS)
     lines = body.splitlines()
     assert lines[0] == ":jenkins: <https://jenkins/job/graph/12/|graph #12>"
-    assert "Prisma CVE fixes ready for review" in lines[1] and "<https://pr/77|taurus #77> · 1 CVE fixed" in lines[1]
+    assert "Prisma CVE fixes ready for review" in lines[1] and "<https://pr/77|taurus #77> · 2 fixable -> 1 CVE fixed" in lines[1]
     assert lines[2] == "• *urllib3* 2.8.0 → 2.9.0" and lines[3].strip() == "◦ CVE-1"
     assert fallback.endswith("graph #12 (https://jenkins/job/graph/12/)")
 
@@ -144,7 +144,7 @@ def test_one_cve_in_two_copies_of_a_package_counts_once():
     second = state.gate.fixes[0].model_copy(update={"group": "g2"})
     state.gate.fixes.append(second)
     body, _ = text(state)
-    assert "· 1 CVE fixed" in body and body.count("*urllib3*") == 1 and body.count("CVE-1") == 1
+    assert "· 2 fixable -> 1 CVE fixed" in body and body.count("*urllib3*") == 1 and body.count("CVE-1") == 1
 
 
 def test_a_cve_with_an_open_copy_elsewhere_is_not_counted_as_fixed():
@@ -153,7 +153,7 @@ def test_a_cve_with_an_open_copy_elsewhere_is_not_counted_as_fixed():
     open_copy.classification = open_copy.classification.model_copy(update={"fixed": False})
     state.findings.append(open_copy)
     body, _ = text(state)
-    assert "· 0 CVEs fixed" in body and "CVE-1" not in body
+    assert "· 2 fixable -> 0 CVEs fixed" in body and "CVE-1" not in body
 
 
 def test_a_dry_run_block_is_not_repeated():
@@ -174,3 +174,24 @@ def test_the_fallback_carries_the_provisional_label():
     state = fix_pr()
     state.counts.provisional = True
     assert text(state)[1].endswith("(counts provisional - evidence pending)")
+
+
+def test_the_header_uses_the_locked_format_and_the_skills_headline():
+    body, fallback = text(fix_pr())
+    assert body.splitlines()[0].startswith(":hammer_and_wrench: *Prisma CVE fixes ready for review* — <https://pr/77|")
+    assert fallback.startswith("Prisma CVE fixes ready for review — taurus #77 · 2 fixable -> 1 CVE fixed")
+    assert "Rebuild-clearable" not in body                       # omitted at 0
+
+
+def test_rebuild_clearable_findings_get_their_own_line_on_a_fix_pr():
+    from prisma_graph.state import Label
+    from prisma_graph.tests.test_deliver import finding
+    state = fix_pr(findings=fix_state().findings + [finding("CVE-8", label=Label.REBUILD_CLEARABLE, pkg="libz")])
+    assert text(state)[0].splitlines()[1].startswith("Rebuild-clearable: 1 - no code change")
+
+
+def test_a_failed_recheck_reaches_the_slack_text():
+    assert "(pre-PR re-check failed: first-pass counts)" in text(fix_pr(recheck="failed"))[0]
+    r_only = fix_state(pr_number=5, pr_url="https://pr/5", pr_kind=PrKind.R_ONLY, gate=None, counts=counts(r=4),
+                       recheck="failed")
+    assert text(r_only)[0].endswith("no code fix in it. (pre-PR re-check failed: first-pass counts)")

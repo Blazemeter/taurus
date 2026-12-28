@@ -11,6 +11,11 @@ Ubuntu Pro only, JMeter/Gatling, ...). Every CVE is counted once.
 "Gone" is only what a branch scan shows: the decision gate checks that the OLD version left the
 image, but the scanner can still flag the CVE on the NEW version (its data lags the distro's).
 That is said, never counted as gone. Without a branch scan (an R-only PR) it is "expected".
+
+The run report and Slack lead with SKILL.md step 19's own headline (`summary_lines`): "Fixable in
+taurus (this run): X detected -> Y fixed", X counting every fixable-in-taurus CVE (deferred ones
+included, so the denominator is honest), Y only what a passed decision gate verified gone, and
+rebuild-clearable (R) on its own line. The raw scan total never leads.
 """
 from __future__ import annotations
 
@@ -63,6 +68,9 @@ class Outcomes:
     branch_build: Optional[int] = None     # the branch scan the "gone" numbers come from
     fixed_flagged: int = 0                 # fixed, but the branch scan still flags the CVE
     rebuild_flagged: int = 0               # rebuild-clearable, still flagged in the branch scan
+    fixable: int = 0                       # X as SKILL.md step 5 counts it: every fixable-in-taurus CVE
+    attempted: int = 0                     # CVEs whose fix landed in a branch the decision gate rejected
+    recheck: str = ""                      # recheck_label(): why the counts were not re-checked, else ""
 
     @property
     def not_fixable_total(self) -> int:
@@ -90,6 +98,33 @@ class Outcomes:
         if self.not_fixed_now:
             line += f" {self.not_fixed_now} fixable now did not land this run."
         return line + (" (provisional - evidence pending)" if self.provisional else "")
+
+    def summary_lines(self) -> List[str]:
+        """SKILL.md step 19's headline, distinct CVEs: X detected -> Y fixed, then R on its own line
+        (omitted at 0). Y is what this run's change removed, verified gone in the branch scan."""
+        y = self.fixed - self.fixed_flagged
+        line = f"Fixable in taurus (this run): {self.fixable} detected -> {y} fixed"
+        if self.attempted:
+            line += (f" (the decision gate failed: fixes for {_n(self.attempted, 'CVE')} were attempted and ship in "
+                     "no PR)")
+        elif self.branch_build and self.fixed:
+            line += f" (old version gone in branch scan #{self.branch_build})"
+        if self.fixed_flagged:
+            line += (f"; {self.fixed_flagged} more installed at the fixed version, but the scanner still flags "
+                     f"{'it' if self.fixed_flagged == 1 else 'them'}")
+        lines = [line + self.qualifier()]
+        if self.rebuild:
+            r = (f"Rebuild-clearable: {self.rebuild} - no code change; the next master build clears "
+                 f"{'it' if self.rebuild == 1 else 'them'} (part of the {self.fixable - y} not fixed, not an extra count)")
+            if self.rebuild_flagged:
+                r += f"; {self.rebuild_flagged} still flagged in branch scan #{self.branch_build}"
+            lines.append(r)
+        return lines
+
+    def qualifier(self) -> str:
+        """What the counts could not establish: evidence still pending, or no pre-PR re-check."""
+        return (" (provisional - evidence pending)" if self.provisional else "") + \
+            (f" ({self.recheck})" if self.recheck else "")
 
     def not_fixable_line(self) -> str:
         return f"Not fixable now: {self.not_fixable_total}"
@@ -133,6 +168,23 @@ def cve_outcome(rows: List[Finding]) -> str:
         return "now"
     blocking = [label.value for label in BLOCKED if label in rest]
     return blocking[0] if blocking else next(k for k in SCANNER if k in rest)
+
+
+def recheck_label(state: RunState) -> str:
+    """SKILL.md step 17: a count the pre-PR re-check did not verify is labelled where it appears."""
+    if state.recheck == "failed":
+        return "pre-PR re-check failed: first-pass counts"
+    if state.recheck != "done":
+        return "counts not re-checked: the run stopped before the pre-PR re-check"
+    return ""
+
+
+def attempted_cves(state: RunState) -> List[str]:
+    """The CVEs whose fix landed in a branch the decision gate then rejected: tried, shipped in no PR."""
+    g = state.gate
+    if g is None or g.outcome != "failed":
+        return []
+    return sorted({cve for v in g.of("landed") for cve in v.cves})
 
 
 def outcome_by_cve(state: RunState) -> Dict[str, str]:
@@ -199,7 +251,8 @@ def outcomes(state: RunState, use_scan: bool = True) -> Optional[Outcomes]:
                     fixed=fixed, rebuild=rebuild, not_fixed_now=now,
                     not_fixable=sorted(groups.items(), key=lambda kv: -kv[1]),
                     unclassified=c.unclassified, provisional=c.provisional, branch_build=build,
-                    fixed_flagged=flagged["fixed"], rebuild_flagged=flagged["rebuild"])
+                    fixed_flagged=flagged["fixed"], rebuild_flagged=flagged["rebuild"], fixable=sum(tally.values()),
+                    attempted=len(attempted_cves(state)), recheck=recheck_label(state))
 
 
 # ---------------------------------------------------------------------------------- rows

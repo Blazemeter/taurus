@@ -405,6 +405,8 @@ class RunState(BaseModel):
 
     # reporting and delivery (later phases)
     counts: Optional[Counts] = None
+    # SKILL.md step 15's pre-PR re-check: a count it did not verify is labelled where it is published
+    recheck: Literal["not-run", "done", "failed"] = "not-run"
     pr_kind: Optional[PrKind] = None
     pr_number: Optional[int] = None
     fix_branch: Optional[str] = None

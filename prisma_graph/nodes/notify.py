@@ -1,11 +1,13 @@
 """Phase 7b: the Slack notification (SKILL.md step 17). Best-effort: it never stops or fails the run.
 
 One message per run, to the team channel, in the shared "Sparta Scan" format:
-- a fix PR: the CVEs that landed, grouped by package, under "Prisma CVE fixes ready for review".
-  The count is what the branch scan shows gone; a CVE installed at the fixed version that the
-  scanner still flags is said as such, never counted as fixed;
+- a fix PR: the CVEs that landed, grouped by package, under "Prisma CVE fixes ready for review",
+  with SKILL.md step 19's headline "<X> fixable -> <Y> fixed" (distinct CVEs) and, when there are
+  any, the rebuild-clearable count on its own line. Y is what the branch scan shows gone; a CVE
+  installed at the fixed version that the scanner still flags is said as such, never counted as fixed;
 - an R-only or notes-only PR: one line naming the PR and what it is (never "ready for review",
   which would announce 0 CVEs fixed); on the failed-fix route, the unmerged fix branch is named;
+- counts the pre-PR re-check did not verify (it failed, or never ran) are labelled as such;
 - no PR: on Jenkins (BUILD_URL set) one line saying why (`no_pr_note`, a delivery error, the
   stop reason, or nothing to fix), so a scheduled run is never silent; outside Jenkins, nothing.
 
@@ -21,7 +23,7 @@ from typing import Dict, List, Mapping, Optional, Tuple
 from prisma_graph.deps import Deps
 from prisma_graph.guard import DryRunBlocked, is_dry_run_block
 from prisma_graph.nodes.evidence import _err
-from prisma_graph.outcomes import _fixable_by_cve, branch_copy, outcome_by_cve, outcomes, scanned_build
+from prisma_graph.outcomes import _fixable_by_cve, branch_copy, outcome_by_cve, outcomes, recheck_label, scanned_build
 from prisma_graph.state import PrKind, RunState
 
 
@@ -51,14 +53,17 @@ def _fixed_groups(state: RunState) -> List[Tuple[str, str, List[Tuple[str, bool]
     fixed = {cve for cve, key in outcome_by_cve(state).items() if key == "fixed"}
     rows_of = _fixable_by_cve(state)
     groups: Dict[Tuple[str, str], List[Tuple[str, bool]]] = {}
+    olds: Dict[Tuple[str, str], set] = {}
     seen = set()
     for v in state.gate.of("landed"):
-        cves = groups.setdefault((v.package, f"{v.old_version} → {v.target_version}"), [])
+        # one edit covering several copies: one group, its old versions joined
+        cves = groups.setdefault((v.package, v.target_version), [])
+        olds.setdefault((v.package, v.target_version), set()).add(v.old_version)
         for cve in v.cves:
             if cve in fixed and cve not in seen:
                 seen.add(cve)
                 cves.append((cve, scanned and any(branch_copy(state, f) for f in rows_of.get(cve, []))))
-    return [(pkg, bump, cves) for (pkg, bump), cves in groups.items() if cves]
+    return [(pkg, f"{', '.join(sorted(olds[(pkg, to)]))} → {to}", cves) for (pkg, to), cves in groups.items() if cves]
 
 
 def _unmerged_branch(state: RunState) -> str:
@@ -107,6 +112,8 @@ def slack_message(state: RunState, repo: str, env: Mapping[str, str]) -> Optiona
     """(blocks, fallback text), or None when there is nothing to post (no PR, outside Jenkins)."""
     build_line, build_text = _build(env)
     provisional = " (counts provisional - evidence pending)" if state.counts and state.counts.provisional else ""
+    if state.counts and recheck_label(state):
+        provisional += f" ({recheck_label(state)})"
     if not state.pr_number:
         if not build_line:
             return None
@@ -125,15 +132,20 @@ def slack_message(state: RunState, repo: str, env: Mapping[str, str]) -> Optiona
         groups = _fixed_groups(state)
         o = outcomes(state)
         flagged = o.fixed_flagged if o else 0
-        gone = (o.fixed if o else 0) - flagged         # the PR headline's numbers
-        count = f"{_n(gone, 'CVE')} fixed" + (f", {flagged} more installed at the fixed version but still flagged "
-                                              "by the scanner" if flagged else "")
-        lines.append(f":hammer_and_wrench: *Prisma CVE fixes ready for review* - "
+        gone = (o.fixed if o else 0) - flagged         # Y: the summary headline's numbers
+        count = (f"{o.fixable if o else 0} fixable -> {_n(gone, 'CVE')} fixed"
+                 + (f", {flagged} more installed at the fixed version but still flagged by the scanner"
+                    if flagged else ""))
+        lines.append(f":hammer_and_wrench: *Prisma CVE fixes ready for review* — "
                      f"<{pr_url}|taurus #{state.pr_number}> · {count}{provisional}")
+        rebuild = o.rebuild if o else 0              # the same R as the R-only PR decision (classify.count)
+        if rebuild:
+            lines.append(f"Rebuild-clearable: {rebuild} - no code change; merging republishes unstable, which is "
+                         "expected to clear " + ("it" if rebuild == 1 else "them"))
         for pkg, bump, cs in groups:
             lines.append(f"• *{esc(pkg)}* {esc(bump)}")
             lines += [f"        ◦ {esc(c)}" + (" (still flagged by the scanner)" if f else "") for c, f in cs]
-        fallback = f"Prisma CVE fixes ready for review - taurus #{state.pr_number} · {count}{provisional}"
+        fallback = f"Prisma CVE fixes ready for review — taurus #{state.pr_number} · {count}{provisional}"
     if build_text:
         fallback += f" - {build_text}"
     return [{"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(lines)}}], fallback

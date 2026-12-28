@@ -255,16 +255,20 @@ def _republish_note(state: RunState, deps: Deps) -> str:
     tags = gitops.git(deps.run, deps.repo_root, "tag", "--points-at", base, check=False).split()
     note = ("Merging this run's PR rebuilds and republishes `unstable`, which is expected to clear the "
             "rebuild-clearable findings (a --no-cache rebuild can also bring newly disclosed CVEs: a scan after the "
-            "merge confirms). Publishing sooner through taurus-community-master is a manual, approved step - the run "
-            "never triggers it.")
+            "merge confirms).")
+    if tags:
+        # SKILL.md: on a release tag the publish job builds the tagged commit and never pushes `unstable`,
+        # so no republish is recommended, whatever the severity; the merge is an untagged commit
+        return note + (f" Master is on release tag {', '.join(tags)}: do not republish now - the publish job on the "
+                       "tagged commit does not rebuild `unstable`; wait for this PR's merge (an untagged commit) "
+                       "or the next non-release merge.")
+    note += (" Publishing sooner through taurus-community-master is a manual, approved step - the run never "
+             "triggers it.")
     urgent = sorted({f.severity for f in _rows(state, lambda c: c.label is Label.REBUILD_CLEARABLE)}
                     & {"critical", "high"})
     if urgent:
         note += (f" The rebuild-clearable findings include {' and '.join(urgent)} severity: consider asking for "
                  "that approved republish now rather than waiting for the merge.")
-    if tags:
-        note += (f" Master is on release tag {', '.join(tags)}: that does not block the PR (its merge is an untagged "
-                 "commit), but re-running the publish job on the tagged commit would not rebuild `unstable`.")
     return note
 
 

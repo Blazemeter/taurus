@@ -10,8 +10,8 @@ from prisma_graph.classify import table_order
 from prisma_graph.deps import Deps
 from prisma_graph import usage
 from prisma_graph.nodes import prune
-from prisma_graph.outcomes import (blocked_rows, fixed_how, not_landed_rows, outcomes, reason_text, rebuild_how,
-                                   rebuild_rows, scanner_key)
+from prisma_graph.outcomes import (attempted_cves, blocked_rows, branch_copy, fixed_how, not_landed_rows,
+                                   outcome_by_cve, outcomes, reason_text, rebuild_how, rebuild_rows, scanner_key)
 from prisma_graph.state import Bucket, Label, Pending, PrKind, RunState
 
 PENDING_TEXT = {
@@ -72,7 +72,7 @@ def report(state: RunState, deps: Deps) -> dict:
     c = state.counts
     if c is not None:
         o = outcomes(state)
-        lines.append(f"report: {o.headline()}")
+        lines += [f"report: {x}" for x in o.summary_lines()]
         lines.append(f"report: {o.not_fixable_line()}")
         lines += [f"report:   {n:4}  {why}" for why, n in o.not_fixable]
         if c.unclassified:
@@ -201,13 +201,46 @@ def manual_items(findings) -> list:
     return out
 
 
+def _by_cve(verdicts, keep) -> list:
+    """(CVE, package, target, old versions) once per CVE and package: one edit can cover several copies."""
+    grouped = {}
+    for v in verdicts:
+        for cve in v.cves:
+            if keep(cve):
+                grouped.setdefault((cve, v.package, v.target_version), set()).add(v.old_version)
+    return [(cve, pkg, target, ", ".join(sorted(olds))) for (cve, pkg, target), olds in grouped.items()]
+
+
+def _fixed_lines(state: RunState) -> list:
+    """SKILL.md step 19's Fixed list: this run's changes, verified gone, and only when the decision
+    gate passed (a CVE with another copy still open is not fixed). On a failed gate the fixes that
+    landed in the rejected branch were attempted and ship in no PR."""
+    g = state.gate
+    if g is None or g.outcome not in ("passed", "failed") or not g.of("landed"):
+        return []
+    if g.outcome == "failed":
+        b = state.branch_build
+        where = f"the rejected branch build #{b.number}" if b and b.number else "the rejected branch"
+        return (["  Fixed: none - the decision gate failed, so no fix ships",
+                 f"  Attempted, did not ship (landed in {where}, not in any PR):"]
+                + [f"    {cve}: {pkg} {olds} -> {target}" for cve, pkg, target, olds in _by_cve(g.of("landed"),
+                                                                                              lambda cve: True)])
+    fixed = {cve for cve, key in outcome_by_cve(state).items() if key == "fixed"}
+    out = []
+    for cve, pkg, target, olds in _by_cve(g.of("landed"), lambda cve: cve in fixed):
+        rows = [f for f in state.findings if f.cve_id == cve and f.package == pkg]
+        row = next((f for f in rows if branch_copy(state, f)), rows[0] if rows else None)
+        out.append(f"    {cve}: {pkg} {olds} -> {target}" + (f": {fixed_how(state, row)}" if row else ""))
+    return ["  Fixed (in PR, old version gone in the branch scan):"] + out if out else []
+
+
 def summary(state: RunState, deps: Deps) -> list:
     """SKILL.md step 19. Jira is not part of the graph: it says so."""
     c = state.counts
     if c is None:
         return []
     o = outcomes(state)
-    out = ["SUMMARY", f"  {o.headline()}"]
+    out = ["SUMMARY"] + [f"  {x}" for x in o.summary_lines()]
     b = state.branch_build
     if b and b.number:
         out.append(f"  Branch image scan (taurus-branch-builder #{b.number}): build {b.result or '-'}")
@@ -225,20 +258,16 @@ def summary(state: RunState, deps: Deps) -> list:
     if state.delivery and not state.pr_number:
         pr = f"{state.delivery.value} PR not opened ({state.delivery_error or 'not reached'})"
     out.append(f"  Jira: not part of the graph yet; {pr}")
-    if state.gate:
-        landed = state.gate.of("landed")
-        if landed:
-            out.append("  Fixed (old version gone from the branch image):")
-            for v in landed:
-                row = next((f for f in state.findings if f.cve_id in v.cves and f.package == v.package), None)
-                out.append(f"    {', '.join(v.cves)}: {v.package} {v.old_version} -> {v.target_version}"
-                           + (f": {fixed_how(state, row)}" if row else ""))
-    rebuilt = rebuild_rows(state)
+    out += _fixed_lines(state)
+    outcome = outcome_by_cve(state)
+    # only the CVEs the R count holds: a CVE with another copy still open is not cleared by a rebuild
+    rebuilt = [f for f in rebuild_rows(state) if outcome.get(f.cve_id) == "rebuild"]
     if rebuilt:
         out.append("  Rebuild-clearable (no code change):")
         out += [f"    {f.cve_id}: {f.package} {f.version} -> {', '.join(f.classification.fixed_versions) or '-'}: "
                 f"{rebuild_how(state, f)}" for f in rebuilt]
-    missed = not_landed_rows(state)
+    tried = set(attempted_cves(state))
+    missed = [f for f in not_landed_rows(state) if f.cve_id not in tried]      # listed as attempted above
     if missed:
         out.append("  Fixable now but did NOT land:")
         out += [f"    {f.cve_id}: {f.package} - {f.classification.label.value if f.classification.label else 'unlabelled'}"

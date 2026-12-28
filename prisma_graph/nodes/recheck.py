@@ -38,10 +38,10 @@ def pre_pr_recheck(state: RunState, deps: Deps) -> dict:
     """A failure here is a caveat, never a stop: the re-check only double-checks counts, and the
     run's own stop reason (e.g. a failed gate) must not be replaced by it."""
     try:
-        return _recheck(state, deps)
+        return {**_recheck(state, deps), "recheck": "done"}
     except Exception as exc:  # noqa: BLE001
         msg = f"pre-PR re-check failed ({type(exc).__name__}: {str(exc)[:200]}); the first-pass counts stand"
-        return {"caveats": [msg], "log": [f"pre_pr_recheck: {msg}"]}
+        return {"caveats": [msg], "recheck": "failed", "log": [f"pre_pr_recheck: {msg}"]}
 
 
 def _first_pass_words(caveat: str) -> str:

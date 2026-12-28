@@ -133,3 +133,22 @@ def test_a_fix_the_scanner_records_none_for_is_not_fixable_now():
     assert "perl" not in [f.package for f in not_landed_rows(s)]
     assert ("perl", "scanner-no-fix") in [(f.package, key) for f, key in blocked_rows(s)]
     assert reason_text("scanner-no-fix").startswith("Ubuntu has released a fix")
+
+
+def test_the_summary_headline_is_the_skills_fixable_detected_to_fixed_with_r_on_its_own_line():
+    """SKILL.md step 19: X counts every fixable-in-taurus CVE (deferred ones too), Y what this run fixed,
+    R on its own line; the raw scan total never leads."""
+    s = state(FINDINGS, Z, branch_findings=[], recheck="done", **SCANNED)
+    assert outcomes(s).summary_lines() == [
+        "Fixable in taurus (this run): 5 detected -> 1 fixed (old version gone in branch scan #604)",
+        "Rebuild-clearable: 1 - no code change; the next master build clears it (part of the 4 not fixed, "
+        "not an extra count)"]
+    no_r = state([row("CVE-1", "libzstd", fixed=True), row("CVE-3", "urwid", Label.MAJOR_JUMP)], recheck="done")
+    assert outcomes(no_r).summary_lines() == ["Fixable in taurus (this run): 2 detected -> 1 fixed"]
+
+
+def test_counts_the_pre_pr_recheck_did_not_verify_are_labelled():
+    assert outcomes(state(FINDINGS, Z)).summary_lines()[0].endswith(
+        "(counts not re-checked: the run stopped before the pre-PR re-check)")
+    assert outcomes(state(FINDINGS, Z, recheck="failed")).summary_lines()[0].endswith(
+        "(pre-PR re-check failed: first-pass counts)")
