@@ -136,6 +136,9 @@ class Evidence(BaseModel):
     verdict: str          # e.g. rebuild-clearable, upstream-not-bundled, needs-fix, fix-found, no-fix, inconclusive
     detail: str
     sources: List[str] = Field(default_factory=list)
+    # an inconclusive rebuild verdict because a lookup failed or a fact could not be determined:
+    # nothing was learned, so it never proves a rebuild clears the row (judge_rebuild refuses R on it)
+    missing: bool = False
 
 
 class Classification(BaseModel):

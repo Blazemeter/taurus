@@ -122,7 +122,8 @@ def os_r_gate(state: RunState, deps: Deps) -> dict:
             try:
                 f = gate.decide(f)
             except Exception as exc:  # noqa: BLE001
-                f = resolve(f, Pending.R_GATE, "inconclusive", f"gate failed: {_err(exc)}", label=Label.INCONCLUSIVE)
+                f = resolve(f, Pending.R_GATE, "inconclusive", f"gate failed: {_err(exc)}", label=Label.INCONCLUSIVE,
+                            missing=True)
             v = f.classification.evidence[-1].verdict
             tally[v] = tally.get(v, 0) + 1
         out.append(f)
@@ -145,22 +146,23 @@ class _OsGate:
     def decide(self, f):
         kind = Pending.R_GATE
         inconclusive = dict(label=Label.INCONCLUSIVE)
+        missing = dict(label=Label.INCONCLUSIVE, missing=True)    # a lookup failed or a fact is unknown
         if f.classification.fix_type is FixType.PYTHON_DISTRO:
             return resolve(f, kind, "inconclusive", "distro-Python provenance needs the Debian package name behind "
-                           f"{f.path}; not automated yet", **inconclusive)
+                           f"{f.path}; not automated yet", **missing)
         if self.build is None:
-            return resolve(f, kind, "inconclusive", "the master build that produced the image is unknown", **inconclusive)
+            return resolve(f, kind, "inconclusive", "the master build that produced the image is unknown", **missing)
         log = self.log()
         if not log.complete:
             return resolve(f, kind, "inconclusive", f"master #{self.build.number} log is missing or incomplete",
-                           **inconclusive)
+                           **missing)
         fixed = next((v for v in f.classification.fixed_versions if not dpkg.is_esm(v)), None)
         if fixed is None:
-            return resolve(f, kind, "inconclusive", "no non-ESM fixed version to test against", **inconclusive)
+            return resolve(f, kind, "inconclusive", "no non-ESM fixed version to test against", **missing)
         binaries = self.lp.binaries(f.package)
         if binaries is None:
             return resolve(f, kind, "inconclusive", f"{f.package} is not a noble source in the Ubuntu archive",
-                           **inconclusive)
+                           **missing)
 
         logged, removed = {}, set()
         for b in binaries:
@@ -175,7 +177,7 @@ class _OsGate:
         in_image = list(logged) + list(base)
         if not in_image:
             return resolve(f, kind, "inconclusive", f"no binary of {f.package} is in the build log or ubuntu:24.04",
-                           **inconclusive)
+                           **missing)
 
         pinned = [b for b, (_, step, _) in logged.items() if pinned_in(step, b)]
         if pinned:
@@ -199,7 +201,7 @@ class _OsGate:
             pushed = tag_pushed(self.deps.web)
             src.append("hub.docker.com library/ubuntu:24.04")
             if pushed is None:
-                return resolve(f, kind, "inconclusive", "ubuntu:24.04 push time unavailable", src, **inconclusive)
+                return resolve(f, kind, "inconclusive", "ubuntu:24.04 push time unavailable", src, **missing)
             w = when(pushed, self.build)
             if w == "window":
                 return resolve(f, kind, "inconclusive", window_detail("ubuntu:24.04", pushed, self.build), src,
@@ -218,7 +220,7 @@ class _OsGate:
         src.insert(0, f"launchpad getPublishedBinaries {probe} {fixed}")
         if published is None:
             return resolve(f, kind, "inconclusive", f"Launchpad has no publication of {probe} {fixed}", src,
-                           **inconclusive)
+                           **missing)
         w = when(published, self.build)
         if w == "window":
             return resolve(f, kind, "inconclusive", window_detail(f"{probe} {fixed}", published, self.build), src,

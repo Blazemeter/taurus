@@ -6,8 +6,10 @@ per row (`code_verdict`); the model decides, per package group, and may follow a
 code knows nothing about (a package a rebuild did not clear before, a source whose dates mislead).
 Its answer is checked in code: an unknown verdict, a missing answer or a lesson title that is
 not in the file leaves the code's verdict in place, and so does a rebuild-clearable answer on a
-row whose rebuild lookup failed, or on a row the code found a rebuild does not fix unless a
-lesson says otherwise. A model failure is a caveat, never a stop.
+row with missing rebuild evidence (a lookup failed or a fact is unknown: Evidence.missing), or on
+a row the code found a rebuild does not fix unless a lesson says otherwise, and a needs-fix answer
+on an inconclusive row unless a lesson says so (ambiguity is never resolved by a fix).
+A model failure is a caveat, never a stop.
 Afterwards the branch scan settles every rebuild verdict against what the rebuild really
 installed (verify.settle_rebuild).
 """
@@ -28,8 +30,6 @@ from prisma_graph.state import Bucket, Evidence, Finding, FixType, Label, Master
 NODE = "judge_rebuild"
 # the evidence kinds that hold a rebuild verdict (the category-4 gates, and the Node.js date test)
 REBUILD_EVIDENCE = {Pending.R_GATE, Pending.NPM_LOCKFILE, Pending.NODEJS_UPSTREAM}
-# an inconclusive verdict whose lookup failed: nothing was learned, so it never proves a rebuild clears it
-FAILED_LOOKUP = ("lookup failed", "check failed", "gate failed", "could not run", "cannot read")
 LABELS = {"rebuild-clearable": Label.REBUILD_CLEARABLE, "needs-fix": None, "inconclusive": Label.INCONCLUSIVE,
           "upstream-not-bundled": Label.UPSTREAM_NOT_BUNDLED}
 JUDGEABLE = set(LABELS.values())
@@ -67,8 +67,10 @@ The run's code already gathered the evidence per package group and proposed a ve
 The LESSONS below are binding. When an entry covers the package or the situation (for example a
 package a rebuild did not clear before, for a reason that still holds), follow it and give its
 "### " title in `lesson`, exactly as written. Otherwise judge the evidence. A failed or missing
-lookup is never proof that a rebuild clears a row, and neither is your own reading against
-evidence that a rebuild does not fix it: only a lesson can overrule that. A group's verdict
+lookup (evidence marked `"missing": true`) is never proof that a rebuild clears a row, and neither
+is your own reading against evidence that a rebuild does not fix it: only a lesson can overrule
+that. An inconclusive `code_verdict` is never turned into "needs-fix" without a lesson: ambiguity
+is never resolved by a code change. A group's verdict
 covers all its CVEs (`other_cves` lists the ones whose facts differ). If you are not sure,
 answer "inconclusive".
 `reason` is one or two sentences a reviewer can check against the evidence and the lessons.
@@ -104,7 +106,8 @@ def _facts(f: Finding) -> tuple:
 
 
 def _evidence(c) -> list:
-    return [{"kind": e.kind.value, "verdict": e.verdict, "detail": e.detail, "sources": e.sources} for e in c.evidence]
+    return [{"kind": e.kind.value, "verdict": e.verdict, "detail": e.detail, "sources": e.sources,
+             **({"missing": True} if e.missing else {})} for e in c.evidence]
 
 
 def _describe(gid: str, rows: List[Finding]) -> dict:
@@ -122,9 +125,10 @@ def _describe(gid: str, rows: List[Finding]) -> dict:
     return out
 
 
-def _failed_lookup(c) -> bool:
-    last = [e for e in c.evidence if e.kind in REBUILD_EVIDENCE]
-    return bool(last) and last[-1].verdict == "inconclusive" and any(w in last[-1].detail for w in FAILED_LOOKUP)
+def _missing_evidence(c) -> bool:
+    """Any rebuild evidence of the row could not be looked up or determined: nothing was learned there,
+    so it never proves a rebuild clears the row."""
+    return any(e.missing for e in c.evidence if e.kind in REBUILD_EVIDENCE)
 
 
 def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -> Tuple[Optional[str], str]:
@@ -141,11 +145,15 @@ def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -
         return None, "gave no reason: the code's verdict stands"
     c = rows[0].classification
     if j.verdict == "rebuild-clearable" and c.label is not Label.REBUILD_CLEARABLE:
-        if _failed_lookup(c):
-            return None, "rebuild-clearable on a failed lookup, which is never proof: the code's verdict stands"
+        if _missing_evidence(c):
+            return None, ("rebuild-clearable on missing evidence (a lookup failed or a fact is unknown), which is "
+                          "never proof: the code's verdict stands")
         if c.label is None and not j.lesson:
             return None, ("rebuild-clearable where the evidence shows a rebuild does not fix it, without a lesson: "
                           "the code's verdict stands")
+    if j.verdict == "needs-fix" and c.label is Label.INCONCLUSIVE and not j.lesson:
+        return None, ("needs-fix on an inconclusive row without a lesson: ambiguity is never resolved by a fix, "
+                      "the code's verdict stands")
     return j.verdict, j.reason.strip()
 
 

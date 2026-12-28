@@ -112,8 +112,9 @@ build's end) is rebuild-clearable; inside the build window it is inconclusive; b
 build it is not rebuild-clearable. That is the evidence steps' proposal: `judge_rebuild` (a
 model reading `lessons_learned.md`) makes the decision per package, and the code keeps its
 own verdict when the answer is missing, unknown or cites a lesson that is not in the file,
-when it calls a failed lookup rebuild-clearable, or when it overrules "a rebuild does not fix
-it" without a lesson
+when it calls a row with missing evidence (a lookup failed or a fact is unknown, flagged by the
+evidence steps) rebuild-clearable, when it overrules "a rebuild does not fix it" without a
+lesson, or when it turns an inconclusive row into a fix without a lesson
 (the pre-PR re-check asks it again for the rows it promotes). An Ubuntu-archive row whose Prisma
 Fix Status is not "fixed in" (needed, deferred, ...) is never rebuild-clearable and never a fix,
 whatever the gate or the model says: the scanner has no fixed version, so it flags the row at

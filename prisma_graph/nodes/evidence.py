@@ -23,15 +23,17 @@ PYTHON_TYPES = {FixType.PYTHON_BZT_TOOLS, FixType.PYTHON_REQUIREMENTS, FixType.P
                 FixType.PYTHON_DISTRO}
 
 
-def resolve(f: Finding, kind: Pending, verdict: str, detail: str, sources=(), **changes) -> Finding:
-    """The finding with `kind` no longer pending, the evidence recorded, and classification changes applied."""
+def resolve(f: Finding, kind: Pending, verdict: str, detail: str, sources=(), missing: bool = False,
+            **changes) -> Finding:
+    """The finding with `kind` no longer pending, the evidence recorded, and classification changes applied.
+    `missing`: the verdict is inconclusive because a lookup failed or a fact is unknown (Evidence.missing)."""
     c = f.classification
     pending = [p for p in c.pending if p is not kind]
     if "pending" in changes:
         pending = [p for p in changes.pop("pending") if p is not kind]
     new_c = c.model_copy(update={"pending": pending,
                                  "evidence": c.evidence + [Evidence(kind=kind, verdict=verdict, detail=detail,
-                                                                    sources=list(sources))],
+                                                                    sources=list(sources), missing=missing)],
                                  **changes})
     return f.model_copy(update={"classification": new_c})
 
@@ -134,7 +136,7 @@ def npm_python_evidence(state: RunState, deps: Deps) -> dict:
                 out.append(f)
                 continue
             if dockerfile_error and f.classification.fix_type is not FixType.PYTHON_BZT_TOOLS:
-                f = resolve(f, kind, "inconclusive", dockerfile_error, label=Label.INCONCLUSIVE)
+                f = resolve(f, kind, "inconclusive", dockerfile_error, **MISSING)
             elif _waiting(f, Pending.NPM_LOCKFILE):
                 f = _npm_internal(f, dockerfile, registry, cli, build)
             elif _waiting(f, Pending.R_GATE, NPM_TYPES):
@@ -142,7 +144,7 @@ def npm_python_evidence(state: RunState, deps: Deps) -> dict:
             else:
                 f = _python_bzt_tools(f, deps, build)
         except Exception as exc:  # noqa: BLE001
-            f = resolve(f, kind, "inconclusive", f"lookup failed: {_err(exc)}", label=Label.INCONCLUSIVE)
+            f = resolve(f, kind, "inconclusive", f"lookup failed: {_err(exc)}", **MISSING)
         verdict = f.classification.evidence[-1].verdict
         tally[verdict] = tally.get(verdict, 0) + 1
         out.append(f)
@@ -154,6 +156,8 @@ def npm_python_evidence(state: RunState, deps: Deps) -> dict:
 
 
 INCONCLUSIVE = dict(label=Label.INCONCLUSIVE)
+# inconclusive because a lookup failed or a fact is unknown: never proof that a rebuild clears it
+MISSING = dict(label=Label.INCONCLUSIVE, missing=True)
 
 
 def _npm_internal(f: Finding, dockerfile: str, registry: NpmRegistry, cli: NpmCli, build) -> Finding:
@@ -162,7 +166,7 @@ def _npm_internal(f: Finding, dockerfile: str, registry: NpmRegistry, cli: NpmCl
     npm_major, pinned = npm_spec(dockerfile)
     if key is None or npm_major is None:
         return resolve(f, kind, "inconclusive", "cannot read the npm major from the Dockerfile `npm i -g npm@...`",
-                       **INCONCLUSIVE)
+                       **MISSING)
     fixed = f.classification.fixed_versions
     latest = pinned or latest_npm(registry, npm_major)
     bundled = cli.bundled(latest, key)
@@ -179,14 +183,14 @@ def _npm_internal(f: Finding, dockerfile: str, registry: NpmRegistry, cli: NpmCl
                        f"{bundled}, yet the image is flagged: investigate", src, **INCONCLUSIVE)
     if build is None:
         return resolve(f, kind, "inconclusive", f"npm {latest} bundles the fix ({bundled}) but the image's build "
-                       "is unknown, so the date test cannot run", src, **INCONCLUSIVE)
+                       "is unknown, so the date test cannot run", src, **MISSING)
     # the npm the build installed: current at build start; and what was current at the push,
     # because a release inside the window may be the one the npm step picked up
     at_start = cli.installed_at(npm_major, build.started_at)
     at_push = cli.installed_at(npm_major, build.finished_at)
     if at_start is None or at_push is None:
         return resolve(f, kind, "inconclusive", f"npm {latest} bundles the fix ({bundled}); could not tell which "
-                       f"npm {npm_major}.x the build installed", src, **INCONCLUSIVE)
+                       f"npm {npm_major}.x the build installed", src, **MISSING)
     for when_, version in (("at build start", at_start), ("by the push", at_push)):
         then = cli.bundled(version, key)
         if then is None:
@@ -208,7 +212,7 @@ def _npm_tool(f: Finding, deps: Deps, dockerfile: str, registry: NpmRegistry, si
     tool_dir = tool_dir_of(f.path, tool_dirs)
     if tool_dir is None:
         return resolve(f, kind, "inconclusive", f"no configured `bzt -install-tools` dir contains {f.path}",
-                       **INCONCLUSIVE)
+                       **MISSING)
     if tool_dir not in sims:
         overrides, guard = tool_dir_overrides(dockerfile, tool_dir)
         note = ""
@@ -226,7 +230,7 @@ def _npm_tool(f: Finding, deps: Deps, dockerfile: str, registry: NpmRegistry, si
             sims[tool_dir] = _err(exc)
     sim = sims[tool_dir]
     if isinstance(sim, str):
-        return resolve(f, kind, "inconclusive", f"rebuild check could not run: {sim}", **INCONCLUSIVE)
+        return resolve(f, kind, "inconclusive", f"rebuild check could not run: {sim}", **MISSING)
     lock, note = sim
     key = f.path[len(tool_dir) + 1:].rstrip("/")
     resolved = (lock.get(key) or {}).get("version")
@@ -242,10 +246,10 @@ def _npm_tool(f: Finding, deps: Deps, dockerfile: str, registry: NpmRegistry, si
                        f"{', '.join(fixed)}): no unpinned line picks the fix up{note}", src)
     if build is None:
         return resolve(f, kind, "inconclusive", f"a rebuild resolves {name} {resolved} (fixed) but the image's "
-                       "build is unknown, so the date test cannot run", src, **INCONCLUSIVE)
+                       "build is unknown, so the date test cannot run", src, **MISSING)
     published = registry.publish_time(name, fix)
     if published is None:
-        return resolve(f, kind, "inconclusive", f"no publish time for {name} {fix}", src, **INCONCLUSIVE)
+        return resolve(f, kind, "inconclusive", f"no publish time for {name} {fix}", src, **MISSING)
     src.append(f"registry.npmjs.org/{name} time[{fix}]")
     w = when(published, build)
     if w == "after":
@@ -270,12 +274,12 @@ def _python_bzt_tools(f: Finding, deps: Deps, build) -> Finding:
     fixed = [v for v in sort_versions(f.classification.fixed_versions) if compare(v, f.version) == 1]
     if not fixed or build is None:
         return resolve(f, kind, "inconclusive", "no fixed version above the installed one, or unknown build",
-                       **INCONCLUSIVE)
+                       **MISSING)
     fix = fixed[0]
     uploaded = PyPI(deps.web).upload_time(f.package, fix)
     src = [f"pypi.org/pypi/{f.package}/{fix}/json"]
     if uploaded is None:
-        return resolve(f, kind, "inconclusive", f"no PyPI upload time for {f.package} {fix}", src, **INCONCLUSIVE)
+        return resolve(f, kind, "inconclusive", f"no PyPI upload time for {f.package} {fix}", src, **MISSING)
     w = when(uploaded, build)
     if w == "after":
         return resolve(f, kind, "rebuild-clearable", f"{f.package} {fix} was uploaded {uploaded.isoformat()}, after "

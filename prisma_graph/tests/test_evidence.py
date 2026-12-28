@@ -8,7 +8,7 @@ from prisma_graph.evidence.npm import dockerfile_instructions, npm_spec, tool_di
 from prisma_graph.nodes.evidence import npm_python_evidence, osv_recheck
 from prisma_graph.state import Bucket, Finding, FixType, Label, MasterBuild, Pending, RunState
 from prisma_graph.tests.fakes import FIXTURES, FakeHttp, FakeResponse, FakeRun, npm_registry, osv
-from prisma_graph.tests.helpers import make_deps
+from prisma_graph.tests.helpers import judged_as, make_deps
 
 BUILD = MasterBuild(number=14948, started_at="2026-12-03T12:30:36Z", finished_at="2026-12-03T12:58:47Z")
 GH = "https://api.github.com/repos/npm/cli/releases/tags/v"
@@ -85,12 +85,15 @@ def test_npm_internal_inconclusive_when_the_build_already_had_the_fixed_npm():
     http = npm_cli(FakeHttp(), {"11.21.3": ("2026-11-19T21:13:40Z", {"node_modules/tar": "8.0.1"})})
     out = npm_python_evidence(state(finding(TAR)), make_deps(http=http))["findings"][0]
     assert ev(out).verdict == "inconclusive" and "already bundled" in ev(out).detail
+    assert not ev(out).missing                     # every fact is known: the judge may weigh it
 
 
 def test_npm_internal_without_build_start_is_inconclusive():
     http = npm_cli(FakeHttp(), {"11.21.3": ("2026-12-05T00:00:00Z", {"node_modules/tar": "8.0.1"})})
     out = npm_python_evidence(state(finding(TAR), build=None), make_deps(http=http))["findings"][0]
-    assert ev(out).verdict == "inconclusive"
+    assert ev(out).verdict == "inconclusive" and ev(out).missing
+    judged, log = judged_as([out], "rebuild-clearable")
+    assert judged[0].classification.label is Label.INCONCLUSIVE and "missing evidence" in " ".join(log)
 
 
 def test_npm_internal_falls_back_to_the_tarball_when_the_tag_is_missing():
@@ -165,8 +168,10 @@ def test_failed_npm_simulation_is_inconclusive_for_every_row_of_that_dir():
     out = npm_python_evidence(state(finding(GLOB, "fixed in 14.0.6", "glob", "10.5.0")),
                               make_deps(http=FakeHttp(), run=FakeRun(fail="ETIMEDOUT")))
     f = out["findings"][0]
-    assert ev(f).verdict == "inconclusive" and "ETIMEDOUT" in ev(f).detail
+    assert ev(f).verdict == "inconclusive" and "ETIMEDOUT" in ev(f).detail and ev(f).missing
     assert any("could not run" in l for l in out["log"])
+    judged, _ = judged_as([f], "rebuild-clearable", BUILD)
+    assert judged[0].classification.label is Label.INCONCLUSIVE
 
 
 # ---------------------------------------------------------------- Python case 6
@@ -190,6 +195,16 @@ def test_bzt_tools_python_fix_uploaded_before_build_start_needs_a_constraint():
     http = pypi(FakeHttp(), "urllib3", "2.8.0", "2026-11-01T00:00:00Z")
     f = npm_python_evidence(state(finding(BZT_PY, "fixed in 2.8.0", "urllib3", "2.7.0")), make_deps(http=http))
     assert ev(f["findings"][0]).verdict == "needs-fix" and "pip_constraints" in ev(f["findings"][0]).detail
+
+
+def test_bzt_tools_python_without_a_pypi_upload_time_is_missing_evidence_never_r():
+    http = FakeHttp()
+    http.on("GET", re.escape("https://pypi.org/pypi/urllib3/2.8.0/json") + "$", FakeResponse(body={"urls": []}))
+    f = npm_python_evidence(state(finding(BZT_PY, "fixed in 2.8.0", "urllib3", "2.7.0")),
+                            make_deps(http=http))["findings"][0]
+    assert ev(f).verdict == "inconclusive" and "no PyPI upload time" in ev(f).detail and ev(f).missing
+    judged, _ = judged_as([f], "rebuild-clearable", BUILD)
+    assert judged[0].classification.label is Label.INCONCLUSIVE
 
 
 def test_bzt_tools_python_pinned_by_pip_constraints_needs_a_fix():

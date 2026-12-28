@@ -62,8 +62,10 @@ def test_agreeing_changes_nothing(monkeypatch):
     assert out["findings"][0] is rows[0] and "agreed with the code 1" in out["log"][0]
 
 
-def test_an_inconclusive_row_can_be_promoted_on_the_evidence(monkeypatch):
+def test_an_inconclusive_row_can_be_promoted_on_complete_evidence(monkeypatch):
+    # every lookup answered (Evidence.missing is False): the model may weigh the facts
     rows = [row(label=Label.INCONCLUSIVE, verdict="inconclusive")]
+    assert not rows[0].classification.evidence[-1].missing
     out, _ = run(rows, answer(("g1", "Rebuild Clearable", "the fix is in noble-security since after the push", None)),
                  monkeypatch)
     c = out["findings"][0].classification
@@ -144,12 +146,37 @@ def test_the_pre_pr_recheck_asks_the_model_about_the_rows_it_promotes(monkeypatc
     assert any("rebuild-clearable -> needs-fix" in line for line in out["log"])
 
 
-def test_a_failed_lookup_is_never_promoted_to_rebuild_clearable(monkeypatch):
-    rows = [row(label=Label.INCONCLUSIVE, verdict="inconclusive")]
-    rows[0].classification.evidence[-1].detail = "gate failed: TimeoutError: Launchpad"
-    out, _ = run(rows, answer(("g1", "rebuild-clearable", "probably published late", None)), monkeypatch)
+def test_missing_evidence_is_never_promoted_to_rebuild_clearable(monkeypatch):
+    # the flag decides, not the wording: none of these details names a failure
+    for detail in ("Launchpad has no publication of libfoo1 1.1", "no PyPI upload time for x 1.1",
+                   "no publish time for x 1.1", "the master build that produced the image is unknown"):
+        rows = [row(label=Label.INCONCLUSIVE, verdict="inconclusive")]
+        rows[0].classification.evidence[-1] = Evidence(kind=Pending.R_GATE, verdict="inconclusive", detail=detail,
+                                                       missing=True)
+        out, _ = run(rows, answer(("g1", "rebuild-clearable", "probably published late", None)), monkeypatch)
+        assert out["findings"][0].classification.label is Label.INCONCLUSIVE
+        assert "missing evidence" in " ".join(out["log"])
+
+
+def test_missing_evidence_anywhere_in_the_row_blocks_rebuild_clearable(monkeypatch):
+    # not only the last rebuild evidence: an earlier gate that learned nothing still blocks R
+    rows = [row(label=Label.INCONCLUSIVE, verdict="inconclusive", kind=Pending.NODEJS_UPSTREAM)]
+    c = rows[0].classification
+    c.evidence = [Evidence(kind=Pending.R_GATE, verdict="inconclusive", detail="x", missing=True)] + c.evidence
+    out, _ = run(rows, answer(("g1", "rebuild-clearable", "released after the push", None)), monkeypatch)
     assert out["findings"][0].classification.label is Label.INCONCLUSIVE
-    assert "failed lookup, which is never proof" in " ".join(out["log"])
+    assert "missing evidence" in " ".join(out["log"])
+
+
+def test_an_inconclusive_row_becomes_a_fix_only_on_a_lesson(monkeypatch):
+    # SKILL.md: ambiguous evidence -> add nothing, never resolve it with a pin or an entry
+    rows = [row(label=Label.INCONCLUSIVE, verdict="inconclusive")]
+    out, _ = run(rows, answer(("g1", "needs-fix", "published before the build, so pin it", None)), monkeypatch)
+    f = out["findings"][0]
+    assert f.classification.label is Label.INCONCLUSIVE and not plan._needs_plan(f)
+    assert "needs-fix on an inconclusive row without a lesson" in " ".join(out["log"])
+    out, _ = run(rows, answer(("g1", "needs-fix", "the lesson", "`tar` is not cleared by a rebuild")), monkeypatch)
+    assert out["findings"][0].classification.label is None and plan._needs_plan(out["findings"][0])
 
 
 def test_overruling_a_needs_fix_verdict_with_rebuild_clearable_needs_a_lesson(monkeypatch):

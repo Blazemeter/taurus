@@ -11,7 +11,7 @@ from prisma_graph.nodes.evidence_runtime import dotnet_servicing, nodejs_upstrea
 from prisma_graph.nodes.evidence_ubuntu import os_r_gate, ubuntu_feed_recheck
 from prisma_graph.state import Bucket, Finding, FixType, Label, MasterBuild, Pending, RunState
 from prisma_graph.tests.fakes import FakeHttp, FakeResponse
-from prisma_graph.tests.helpers import make_deps
+from prisma_graph.tests.helpers import judged_as, make_deps
 
 BUILD = MasterBuild(number=14948, started_at="2026-12-03T12:30:36Z", finished_at="2026-12-03T12:58:47Z")
 LP = "https://api.launchpad.net/1.0/ubuntu"
@@ -199,7 +199,7 @@ def test_os_gate_fix_published_inside_the_build_window_is_inconclusive():
     http = os_world(["libheif1"], ["2026-08-19T12:20:00Z"])
     f = os_r_gate(RunState(findings=[gate_row()], master_build=LIBHEIF_BUILD),
                   make_deps(http=http, run=DockerRun()))["findings"][0]
-    assert ev(f).verdict == "inconclusive" and "inside the build window" in ev(f).detail
+    assert ev(f).verdict == "inconclusive" and "inside the build window" in ev(f).detail and not ev(f).missing
 
 
 def test_launchpad_queries_encode_plus_signs():
@@ -254,7 +254,9 @@ def test_os_gate_with_only_esm_fixes_is_inconclusive():
 def test_os_gate_covered_but_published_before_build_start_is_inconclusive_never_a_pin():
     http = os_world(["libheif1"], ["2026-11-01T00:00:00Z"])
     f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), make_deps(http=http, run=DockerRun()))["findings"][0]
-    assert ev(f).verdict == "inconclusive" and "add no entry" in ev(f).detail
+    assert ev(f).verdict == "inconclusive" and "add no entry" in ev(f).detail and not ev(f).missing
+    judged, log = judged_as([f], "needs-fix", BUILD)       # covered + ambiguous: add nothing, never a pin
+    assert judged[0].classification.label is Label.INCONCLUSIVE and "without a lesson" in " ".join(log)
 
 
 def test_os_gate_base_image_package_still_at_the_flagged_version_needs_an_upgrade_entry():
@@ -273,11 +275,11 @@ def test_os_gate_strict_dependency_drag_counts_as_covered():
 
 def test_os_gate_without_master_build_or_with_an_incomplete_log_is_inconclusive():
     f = os_r_gate(RunState(findings=[gate_row()]), make_deps(http=FakeHttp()))["findings"][0]
-    assert ev(f).verdict == "inconclusive"
+    assert ev(f).verdict == "inconclusive" and ev(f).missing
     http = os_world(["libheif1"])
     http.on("GET", r"/job/taurus-community-master/14948/consoleText$", FakeResponse(text="Step 1/72 : FROM x\n"))
     f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), make_deps(http=http))["findings"][0]
-    assert "incomplete" in ev(f).detail
+    assert "incomplete" in ev(f).detail and ev(f).missing
 
 
 def test_os_gate_source_outside_the_ubuntu_archive_is_inconclusive():
@@ -285,7 +287,17 @@ def test_os_gate_source_outside_the_ubuntu_archive_is_inconclusive():
     http.on("GET", r"getPublishedSources", FakeResponse(body={"entries": []}))
     http.on("GET", r"/job/taurus-community-master/14948/consoleText$", FakeResponse(text=LOG))
     f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), make_deps(http=http))["findings"][0]
-    assert "not a noble source" in ev(f).detail
+    assert "not a noble source" in ev(f).detail and ev(f).missing
+
+
+def test_os_gate_launchpad_without_a_publication_is_missing_evidence_never_r():
+    # SKILL.md: `entries: []` is INCONCLUSIVE; the model may not call it rebuild-clearable
+    http = os_world(["libheif1"], [])
+    f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD),
+                  make_deps(http=http, run=DockerRun()))["findings"][0]
+    assert "Launchpad has no publication" in ev(f).detail and ev(f).missing
+    judged, log = judged_as([f], "rebuild-clearable", BUILD)
+    assert judged[0].classification.label is Label.INCONCLUSIVE and "missing evidence" in " ".join(log)
 
 
 # ---------------------------------------------------------------- Node.js (NodeSource)
@@ -329,7 +341,15 @@ def test_node_fix_only_in_a_later_major_is_manual():
 def test_node_cve_missing_from_the_index_is_inconclusive():
     http = node_world({"cve": ["CVE-OTHER"], "vulnerable": "22.x", "patched": "^22.24.0"})
     f = nodejs_upstream(RunState(findings=[node_row()]), make_deps(http=http))["findings"][0]
-    assert ev(f).verdict == "inconclusive"
+    assert ev(f).verdict == "inconclusive" and ev(f).missing
+
+
+def test_node_date_test_that_cannot_run_is_missing_evidence_never_r():
+    http = node_world({"cve": ["CVE-2026-48930"], "vulnerable": "22.x", "patched": "^22.24.0"})
+    f = nodejs_upstream(RunState(findings=[node_row()]), make_deps(http=http))["findings"][0]
+    assert "date test cannot run" in ev(f).detail and ev(f).missing
+    judged, _ = judged_as([f], "rebuild-clearable")
+    assert judged[0].classification.label is Label.INCONCLUSIVE
 
 
 # ---------------------------------------------------------------- .NET SDK

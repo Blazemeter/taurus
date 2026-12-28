@@ -29,7 +29,8 @@ def nodejs_upstream(state: RunState, deps: Deps) -> dict:
             try:
                 f = _node_verdict(f, node, dockerfile_major, build)
             except Exception as exc:  # noqa: BLE001 - includes RangeError (an unparsable advisory range)
-                f = resolve(f, Pending.NODEJS_UPSTREAM, "inconclusive", f"Node.js check failed: {_err(exc)}")
+                f = resolve(f, Pending.NODEJS_UPSTREAM, "inconclusive", f"Node.js check failed: {_err(exc)}",
+                            missing=True)
             v = f.classification.evidence[-1].verdict
             tally[v] = tally.get(v, 0) + 1
         out.append(f)
@@ -43,7 +44,7 @@ def _node_verdict(f, node: NodeSources, dockerfile_major, build):
     src = ["nodejs/security-wg vuln/core/index.json"]
     if installed is None or adv is None:
         return resolve(f, kind, "inconclusive", f"{f.cve_id} is not in the Node.js security-wg index" if adv is None
-                       else f"{f.version} is not a NodeSource version", src)
+                       else f"{f.version} is not a NodeSource version", src, missing=True)
     vulnerable, patched = adv.get("vulnerable") or "", adv.get("patched") or ""
     if patched and satisfies(installed, patched):
         return resolve(f, kind, "already-patched", f"Node.js {installed} is already patched ({patched}): a Prisma "
@@ -65,7 +66,7 @@ def _node_verdict(f, node: NodeSources, dockerfile_major, build):
     if build is None or released is None or dockerfile_major != node_major:
         return resolve(f, kind, "inconclusive", f"Node.js {fix} on NodeSource fixes it; the date test cannot run "
                        "(unknown build, release date, or NODE_VERSION mismatch)", src,
-                       label=Label.INCONCLUSIVE, **fixable)
+                       label=Label.INCONCLUSIVE, missing=True, **fixable)
     w = when(released, build)       # nodejs.org gives a date only: midnight UTC of the release day
     if w == "after":
         return resolve(f, kind, "rebuild-clearable", f"Node.js {fix} was released {released.date()}, after the image "
