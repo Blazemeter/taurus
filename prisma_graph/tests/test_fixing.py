@@ -101,6 +101,53 @@ def test_os_fix_runs_the_dead_name_sweep_and_reports_dead_entries(repo):
     assert "        libfoo1 \\\n        coreutils && \\" in text and "#   libfoo1 (foo):" in text
 
 
+def test_an_exactly_pinned_os_binary_goes_gate_plan_apply_and_the_pin_is_raised(tmp_path):
+    """slice2 #41: the OS gate said needs-fix for a pinned binary with no binaries, and the applier
+    refused. Now the gate records the pin, the plan may only raise it, and the applier does."""
+    from prisma_graph.nodes import plan as plan_node
+    from prisma_graph.nodes.evidence_ubuntu import os_r_gate
+    from prisma_graph.tests.test_evidence_os_runtime import BUILD, gate_row, pinned_world
+    files = dict(REPO_FILES, Dockerfile=REPO_FILES["Dockerfile"].replace(
+        "        ca-certificates \\\n", "        ca-certificates \\\n        libheif1=1.17.6-1ubuntu4.6 \\\n", 1))
+    repo = git_repo(tmp_path, files)
+    decisions = [{"group": "g1", "action": "apply", "recipe": "os-pin-bump", "target_version": "1.17.6-1ubuntu4.7",
+                  "reason": "the exact pin holds it back"}]
+    deps = make_deps(run=Shell(), http=pinned_world(), llm=FakeLLM({"plan_fixes": {"decisions": decisions}}))
+    deps.repo_root = repo
+    gated = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), deps)["findings"]
+    planned = plan_node.plan_fixes(RunState(findings=gated), deps)
+    [p] = planned["fix_plan"]
+    branch = fixing.prepare_branch(RunState(), deps)
+    state = RunState(findings=planned["findings"], fix_plan=[p], fix_branch=branch["fix_branch"],
+                     worktree=branch["worktree"])
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert (a.outcome, a.recipe, a.files) == ("applied", Recipe.OS_PIN_BUMP, ["Dockerfile"])
+    text = (repo / ".worktrees" / state.fix_branch / "Dockerfile").read_text()
+    assert "libheif1=1.17.6-1ubuntu4.7 \\" in text and "libheif1=1.17.6-1ubuntu4.6" not in text
+    # a target the OS gate did not confirm in a noble pocket is refused by the applier too
+    state = state.model_copy(update={"fix_plan": [p.model_copy(update={"target_version": "1.17.6-1ubuntu4.9"})]})
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "failed" and "not a version the OS gate confirmed in a noble pocket" in a.detail
+
+
+def test_an_os_row_judged_needs_fix_without_binaries_says_what_is_missing(repo):
+    from prisma_graph.state import Evidence, Pending
+    deps = deps_for(repo)
+    row = Finding(cve_id="CVE-9", severity="high", package="foo", version="1.0-1", fix_status="fixed in 1.0-2",
+                  path="/var/lib/dpkg/status")
+    c = classify(row)
+    c = c.model_copy(update={"evidence": [
+        Evidence(kind=Pending.R_GATE, verdict="inconclusive", detail="master #1 log is missing or incomplete"),
+        Evidence(kind=Pending.JUDGMENT, verdict="needs-fix", detail="a lesson says so")]})
+    state = prepared(repo, deps, plan(Recipe.OS_ONLY_UPGRADE, "foo", "1.0-2", "/var/lib/dpkg/status",
+                                      FixType.OS_PACKAGE, "1.0-1", ["CVE-9"]),
+                     findings=[row.model_copy(update={"classification": c})])
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "failed"
+    assert ("no binary package names recorded for foo 1.0-1 (OS gate evidence): the OS gate said 'inconclusive: "
+            "master #1 log is missing or incomplete'; judge_rebuild then moved it to needs-fix") in a.detail
+
+
 def test_a_refused_fix_is_reported_and_the_worktree_stays_clean(repo):
     deps = deps_for(repo)
     state = prepared(repo, deps, plan(Recipe.NPM_DIRECT_BUMP, "newman", "6.2.4", fix_type=FixType.NPM_DIRECT),

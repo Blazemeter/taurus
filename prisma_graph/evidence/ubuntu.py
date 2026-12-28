@@ -155,6 +155,15 @@ class Launchpad:
                  if e.get("date_published")]
         return min(dates) if dates else None
 
+    def in_noble_pocket(self, binary: str, version: str) -> bool:
+        """Whether a noble pocket apt installs from (release, security, updates; never -proposed)
+        publishes `version` of `binary`: the version an exact pin may be raised to."""
+        q = f"{LAUNCHPAD}?" + urlencode({"ws.op": "getPublishedBinaries", "binary_name": binary, "exact_match": "true",
+                                         "version": version, "status": "Published"})
+        return any(e.get("pocket") in ("Release", "Security", "Updates")
+                   and "/noble/" in (e.get("distro_arch_series_link") or "")
+                   for e in (self.web.get_json(q) or {}).get("entries", []))
+
 
 # ------------------------------------------------------------------ master build log
 

@@ -180,10 +180,20 @@ class _OsGate:
             return resolve(f, kind, "inconclusive", f"no binary of {f.package} is in the build log or ubuntu:24.04",
                            **missing)
 
-        pinned = [b for b, (_, step, _) in logged.items() if pinned_in(step, b)]
-        if pinned:
-            return resolve(f, kind, "needs-fix", f"{', '.join(pinned)} installed with an exact pin: not covered by an "
-                           "unpinned line")
+        found = dict(binaries=sorted(in_image))    # recorded on R too: a judge's needs-fix needs them
+        pins = {b: step for b, (_, step, _) in logged.items() if pinned_in(step, b)}
+        if pins:
+            # SKILL.md step 1: the fixed version must exist in a noble pocket before the pin moves to it
+            src = [f"master #{self.build.number} log", f"launchpad getPublishedBinaries <pinned binary> {fixed}"]
+            where = "; ".join(f"{b} in step: {step[:120]}" for b, step in sorted(pins.items()))
+            absent = [b for b in sorted(pins) if not self.lp.in_noble_pocket(b, fixed)]
+            if absent:
+                return resolve(f, kind, "inconclusive", f"installed with an exact pin ({where}), but no noble pocket "
+                               f"publishes {', '.join(absent)} {fixed}: the pin cannot be raised to it", src,
+                               **missing)
+            return resolve(f, kind, "needs-fix", f"installed with an exact pin ({where}): not covered by an unpinned "
+                           f"line; raise the pin to {fixed} (published in a noble pocket)", src,
+                           binaries=sorted(pins), pins=pins)
         base_stale = {b: v for b, v in base.items() if dpkg.compare(v, fixed) < 0}
         if base_stale:
             drag = dependency_drag(self.deps.run, list(logged), list(base_stale)) if logged else {}
@@ -213,7 +223,8 @@ class _OsGate:
             details.append(f"ubuntu:24.04 now ships {', '.join(f'{b} {base[b]}' for b in base_fresh)} and was pushed "
                            f"{pushed.isoformat()}, after the image was pushed")
             if not logged:
-                return resolve(f, kind, "rebuild-clearable", "; ".join(details), src, label=Label.REBUILD_CLEARABLE)
+                return resolve(f, kind, "rebuild-clearable", "; ".join(details), src, label=Label.REBUILD_CLEARABLE,
+                               **found)
 
         # covered by unpinned apt installs: Launchpad publish date of the fixed version vs build start
         probe = next(iter(logged))
@@ -229,7 +240,8 @@ class _OsGate:
         if w == "after":
             details.insert(0, f"{probe} {fixed} was published {published.isoformat()}, after the image was pushed; "
                               f"{probe} is installed unpinned (step: {logged[probe][1][:80]})")
-            return resolve(f, kind, "rebuild-clearable", "; ".join(details), src, label=Label.REBUILD_CLEARABLE)
+            return resolve(f, kind, "rebuild-clearable", "; ".join(details), src, label=Label.REBUILD_CLEARABLE,
+                           **found)
         logged_version = logged[probe][2]
         return resolve(f, kind, "inconclusive",
                        f"{probe} {fixed} was published {published.isoformat()}, before the build started, and the "

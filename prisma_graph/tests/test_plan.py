@@ -302,3 +302,30 @@ def test_different_targets_or_tool_dirs_stay_separate_entries():
     [one] = merge_same_edits([p(newman, "7.8.6"), p(newman.replace("semver", "postman-collection/node_modules/semver"),
                                                     "7.8.6", "7.5.4")], dirs)
     assert len(one.keys) == 2 and one.cves == ["CVE-1"]
+
+
+def _pinned(f, pins=None):
+    c = f.classification
+    pins = {"libheif1": "RUN apt-get install -y libheif1=1.17.6-1ubuntu4.6"} if pins is None else pins
+    return f.model_copy(update={"classification": c.model_copy(update={
+        "pending": [], "binaries": sorted(pins), "pins": pins})})
+
+
+def test_an_exactly_pinned_os_row_is_fixed_by_raising_the_pin_only():
+    dpkg = "/var/lib/dpkg/status"
+    f = _pinned(row(dpkg, "libheif", "1.17.6-1ubuntu4.6", "fixed in 1.17.6-1ubuntu4.7"))
+    out, _ = run(_apply_all(1, "os-pin-bump", "1.17.6-1ubuntu4.7"), f)
+    [p] = out["fix_plan"]
+    assert (p.recipe, p.target_version) == (Recipe.OS_PIN_BUMP, "1.17.6-1ubuntu4.7")
+    out, _ = run(_apply_all(1, "os-only-upgrade", "1.17.6-1ubuntu4.7"), f)
+    assert out["fix_plan"] == [] and "exact pin: raise the pin" in out["findings"][0].classification.note
+    # the pin moves only to the version the OS gate confirmed in a noble pocket
+    out, _ = run(_apply_all(1, "os-pin-bump", "1.17.6-1ubuntu4.9"), f)
+    assert out["fix_plan"] == [] and "not the highest version the OS gate confirmed" in \
+        out["findings"][0].classification.note
+
+
+def test_a_pin_bump_needs_a_pin_the_os_gate_recorded():
+    f = _ready(row("/var/lib/dpkg/status", "libheif", "1.17.6-1ubuntu4.6", "fixed in 1.17.6-1ubuntu4.7"))
+    out, _ = run(_apply_all(1, "os-pin-bump", "1.17.6-1ubuntu4.7"), f)
+    assert out["fix_plan"] == [] and "recorded no exact pin" in out["findings"][0].classification.note

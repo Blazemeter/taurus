@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from prisma_graph.classify import DEFER_LABELS, RECIPES_FOR
 from prisma_graph.deps import Deps
+from prisma_graph.evidence import dpkg
 from prisma_graph.evidence.npm import npm_name_from_path, tool_dir_of, tool_dir_overrides
 from prisma_graph.evidence.pypi_osv import normalize_pypi
 from prisma_graph.evidence.versions import compare, fixing_version, major, parse
@@ -150,9 +151,27 @@ def _describe(gid: str, rows: List[Finding], deps: Deps) -> dict:
             entry["evidence"] = own
         cves.append(entry)
     return {"group": gid, "package": f.package, "installed": f.version, "path": f.path, "fix_type": c.fix_type.value,
-            "allowed_recipes": sorted(r.value for r in RECIPES_FOR.get(c.fix_type, set())),
+            "allowed_recipes": sorted(r.value for r in allowed_recipes(rows)),
             "cves": cves, "severity": max((r.severity for r in rows), key=_sev),
             "evidence": evidence, "note": c.note, "repo": _repo_context(deps, c.fix_type, f.package, f.path)}
+
+
+def allowed_recipes(rows: List[Finding]) -> set:
+    """RECIPES_FOR, narrowed for OS rows: a binary the OS gate found installed with an exact pin is
+    fixed by raising that pin (an --only-upgrade entry next to it is overridden or contradicts it);
+    without a recorded pin there is no pin to raise."""
+    allowed = set(RECIPES_FOR.get(rows[0].classification.fix_type, set()))
+    if any(r.classification.pins for r in rows):
+        return allowed & {Recipe.OS_PIN_BUMP}
+    return allowed - {Recipe.OS_PIN_BUMP}
+
+
+def pin_versions(rows: List[Finding]) -> List[str]:
+    """The fixed version the OS gate confirmed in a noble pocket for each pinned row (its first
+    non-ESM fixed version, the one the gate checked)."""
+    out = {next((v for v in r.classification.fixed_versions if not dpkg.is_esm(v)), None)
+           for r in rows if r.classification.pins}
+    return sorted(v for v in out if v)
 
 
 def _sev(s: str) -> int:
@@ -231,10 +250,20 @@ def validate(decision: Optional[Decision], rows: List[Finding], facts: Optional[
     if recipe not in RECIPES_FOR.get(c.fix_type, set()):
         return ("inconclusive", Label.INCONCLUSIVE, None,
                 f"plan step proposed recipe {decision.recipe!r}, which does not fit {c.fix_type.value}")
+    if recipe not in allowed_recipes(rows):
+        why = ("the OS gate found it installed with an exact pin: raise the pin" if recipe is Recipe.OS_ONLY_UPGRADE
+               else "the OS gate recorded no exact pin for it")
+        return "inconclusive", Label.INCONCLUSIVE, None, f"plan step proposed recipe {recipe.value}, but {why}"
     target = (decision.target_version or "").strip()
     if not target:
         return "inconclusive", Label.INCONCLUSIVE, None, "plan step gave no target version"
     per_cve = _cve_rows(rows)
+    if recipe is Recipe.OS_PIN_BUMP:
+        confirmed = pin_versions(rows)
+        if target not in confirmed or any(dpkg.compare(target, v) < 0 for v in confirmed):
+            return ("inconclusive", Label.INCONCLUSIVE, None,
+                    f"plan step's pin target {target} is not the highest version the OS gate confirmed in a noble "
+                    f"pocket ({', '.join(confirmed) or 'none'})")
     if (recipe is Recipe.RUBY_GEM_INSTALL and facts.gem_installs.get(f.package) == target
             and any(r.classification.fixed_versions for r in per_cve.values())
             and all(fixing_version(target, r.classification.fixed_versions)

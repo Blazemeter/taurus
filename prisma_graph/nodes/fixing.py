@@ -20,8 +20,8 @@ from prisma_graph.evidence.runtimes import DOTNET_RELEASES, dotnet_sdk_version, 
 from prisma_graph.fixes import appliers, gitops, targets
 from prisma_graph.fixes.edit_agent import AgentTools, run_edit_agent
 from prisma_graph.nodes.evidence import _err
-from prisma_graph.nodes.plan import LESSONS, edit_target
-from prisma_graph.state import AppliedFix, Label, PlannedFix, Recipe, RunState
+from prisma_graph.nodes.plan import LESSONS, edit_target, pin_versions
+from prisma_graph.state import AppliedFix, Label, Pending, PlannedFix, Recipe, RunState
 
 AGENT_RECIPES = {Recipe.DOTNET_SDK_BUMP, Recipe.RUBY_VERSION_BUMP, Recipe.RUBY_GEM_INSTALL, Recipe.JARTOOL_BUMP}
 
@@ -135,13 +135,22 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
         current = NpmRegistry(deps.web).dist_tag(guard[0]) if guard else None
         name = npm_name_from_path(plan.path) or plan.package
         return (*appliers.npm_override(wt, tool_dir, name, plan.target_version, current), [])
+    if r is Recipe.OS_PIN_BUMP:
+        rows = _os_rows(plan, state)
+        pinned = sorted({b for f in rows for b in f.classification.pins})
+        if not pinned:
+            raise appliers.ApplyError(_no_binaries(plan, rows, "pinned binary names"))
+        confirmed = pin_versions(rows)
+        if plan.target_version not in confirmed:
+            raise appliers.ApplyError(f"pin target {plan.target_version} is not a version the OS gate confirmed in a "
+                                      f"noble pocket ({', '.join(confirmed) or 'none'})")
+        return (*appliers.os_pin_bump(wt, pinned, plan.target_version), [])
     if r is Recipe.OS_ONLY_UPGRADE:
-        versions = {p.version for p in plan.parts()}
-        rows = [f for f in state.findings if f.classification and f.classification.binaries
-                and f.package == plan.package and f.version in versions]
+        all_rows = _os_rows(plan, state)
+        rows = [f for f in all_rows if f.classification.binaries]
         binaries = sorted({b for f in rows for b in f.classification.binaries})
         if not binaries:
-            raise appliers.ApplyError("no binary package names recorded for this source (OS gate evidence)")
+            raise appliers.ApplyError(_no_binaries(plan, all_rows, "binary package names"))
         # the comment records the evidence's fixed version, not the model's answer
         fixed = next((v for f in rows for v in f.classification.fixed_versions if "esm" not in v), plan.target_version)
         files, detail, names = appliers.os_only_upgrade(wt, binaries, plan.package, plan.cves, fixed)
@@ -157,6 +166,25 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
                         and f.version in versions for v in f.classification.fixed_versions})
         return _agent(plan, deps, wt, fixed)
     raise appliers.ApplyError(f"no applier for {r.value}")
+
+
+def _os_rows(plan: PlannedFix, state: RunState):
+    """The rows the plan covers (its groups' CVEs at their versions), not every row of the source:
+    another CVE's rebuild-clearable row records binaries too."""
+    parts = {(p.version, p.path, c) for p in plan.parts() for c in p.cves}
+    return [f for f in state.findings if f.classification and f.package == plan.package
+            and (f.version, f.path, f.cve_id) in parts]
+
+
+def _no_binaries(plan: PlannedFix, rows, what: str) -> str:
+    """Why an OS fix has nothing to edit: which verdict left the source's binaries unresolved."""
+    last = [f.classification.evidence[-1] for f in rows if f.classification.evidence]
+    gate = next((e for f in rows for e in reversed(f.classification.evidence) if e.kind is Pending.R_GATE), None)
+    why = f"the OS gate said '{gate.verdict}: {gate.detail[:160]}'" if gate else "the OS gate never checked it"
+    judged = [e for e in last if e.kind is Pending.JUDGMENT and e.verdict == "needs-fix"]
+    by = "; judge_rebuild then moved it to needs-fix without them" if judged else ""
+    return (f"no {what} recorded for {plan.package} {', '.join(sorted({p.version for p in plan.parts()}))} "
+            f"(OS gate evidence): {why}{by}")
 
 
 # lines a recipe may change (added or removed); anything else in the diff fails the fix

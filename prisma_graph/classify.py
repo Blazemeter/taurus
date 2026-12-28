@@ -67,7 +67,7 @@ RECIPES_FOR = {
     FixType.NPM_OVERRIDE_NEWMAN: {Recipe.NPM_OVERRIDE},
     FixType.NPM_OVERRIDE_MOCHA: {Recipe.NPM_OVERRIDE},
     FixType.NPM_DIRECT: {Recipe.NPM_DIRECT_BUMP},
-    FixType.OS_PACKAGE: {Recipe.OS_ONLY_UPGRADE},
+    FixType.OS_PACKAGE: {Recipe.OS_ONLY_UPGRADE, Recipe.OS_PIN_BUMP},   # a pin only where the gate saw one
     FixType.DOTNET_SDK: {Recipe.DOTNET_SDK_BUMP},
     FixType.RUBY_GEM: {Recipe.RUBY_VERSION_BUMP, Recipe.RUBY_GEM_INSTALL},
     FixType.JARTOOL: {Recipe.JARTOOL_BUMP},

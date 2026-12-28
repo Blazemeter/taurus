@@ -14,6 +14,7 @@ import shlex
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from prisma_graph.evidence import dpkg
 from prisma_graph.evidence.npm import dockerfile_instructions, tool_dir_overrides
 from prisma_graph.evidence.pypi_osv import normalize_pypi
 from prisma_graph.evidence.versions import compare
@@ -26,6 +27,7 @@ FILE_FOR = {
     Recipe.NPM_DIRECT_BUMP: "bzt/modules/javascript.py",
     Recipe.NPM_OVERRIDE: "Dockerfile",
     Recipe.OS_ONLY_UPGRADE: "Dockerfile",
+    Recipe.OS_PIN_BUMP: "Dockerfile",
     Recipe.DOTNET_SDK_BUMP: "Dockerfile",
     Recipe.RUBY_VERSION_BUMP: "Dockerfile",
     Recipe.RUBY_GEM_INSTALL: "Dockerfile",
@@ -215,6 +217,34 @@ def os_only_upgrade(worktree: Path, binaries: List[str], source: str, cves: List
     lines.insert(entries[-1] + 1 if entries else mark, comment)
     (worktree / rel).write_text("".join(lines))
     return [rel], f"--only-upgrade: added {', '.join(new)}", names + new
+
+
+# ------------------------------------------------------------------ Dockerfile exact apt pins
+
+def os_pin_bump(worktree: Path, binaries: List[str], target: str) -> Tuple[List[str], str]:
+    """Raise each binary's exact apt pin `<binary>=<old>` in the Dockerfile to `target`. Each binary
+    must be pinned exactly once outside comments, with a plain version (no glob). Never lowers a
+    pin; a pin already at or above the target is left alone."""
+    rel = "Dockerfile"
+    lines = (worktree / rel).read_text().splitlines(keepends=True)
+    raised = []
+    for b in binaries:
+        pat = re.compile(rf"(?<![\w.+:-]){re.escape(b)}=([^\s;&|\\]+)")
+        hits = [(i, m) for i, l in enumerate(lines) if not l.lstrip().startswith("#") for m in pat.finditer(l)]
+        if len(hits) != 1:
+            raise ApplyError(f"Dockerfile: expected exactly one exact pin {b}=<version>, found {len(hits)}")
+        i, m = hits[0]
+        old = m.group(1)
+        if any(ch in old for ch in "*?["):
+            raise ApplyError(f"Dockerfile: {b}={old} is a glob pin; refusing to rewrite it")
+        if dpkg.compare(target, old) <= 0:
+            continue
+        lines[i] = lines[i][:m.start(1)] + target + lines[i][m.end(1):]
+        raised.append(f"{b}={old} -> {b}={target}")
+    if not raised:
+        raise already_on_master(f"the Dockerfile pin(s) {', '.join(binaries)}", "pinned", target)
+    (worktree / rel).write_text("".join(lines))
+    return [rel], "Dockerfile apt pin: " + ", ".join(raised)
 
 
 def dead_names(run, names: List[str], timeout_s: int = 600) -> List[str]:

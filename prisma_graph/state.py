@@ -154,6 +154,9 @@ class Classification(BaseModel):
     note: str = ""
     evidence: List[Evidence] = Field(default_factory=list)
     binaries: List[str] = Field(default_factory=list)   # OS rows: the binaries a fix must upgrade
+    # OS rows the gate found installed with an exact apt pin: {binary: the Dockerfile step that pins it}.
+    # The fix is raising that pin (Recipe.OS_PIN_BUMP), never an --only-upgrade entry.
+    pins: Dict[str, str] = Field(default_factory=dict)
     fixed: bool = False      # Y: a change made this run, verified gone in the branch scan (phase 6)
     # the branch rebuild installed the fix, yet the scanner still flags the row (its data lags the
     # distro's): not cleared by a rebuild, a Prisma suppression candidate. Label is NOT_LANDED.
@@ -187,6 +190,7 @@ class Recipe(str, Enum):
     NPM_OVERRIDE = "npm-override"                  # Newman / Mocha overrides block in the Dockerfile
     NPM_DIRECT_BUMP = "npm-direct-bump"            # PACKAGE_NAME constant in bzt/modules/javascript.py
     OS_ONLY_UPGRADE = "os-only-upgrade"            # the unpinned --only-upgrade list
+    OS_PIN_BUMP = "os-pin-bump"                    # raise an exact apt pin `pkg=old` in the Dockerfile
     DOTNET_SDK_BUMP = "dotnet-sdk-bump"            # ARG DOTNET_SDK_VERSION / ASPNET_MIN / SHA512
     RUBY_VERSION_BUMP = "ruby-version-bump"        # ARG RUBY_VERSION
     RUBY_GEM_INSTALL = "ruby-gem-install"          # gem install -v + the runtime assertion

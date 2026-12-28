@@ -267,6 +267,7 @@ def test_os_gate_base_image_package_still_at_the_flagged_version_needs_an_upgrad
     run = DockerRun(base={"libheif-plugin": "1.17.6-1ubuntu4.6"})
     f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), make_deps(http=http, run=run))["findings"][0]
     assert ev(f).verdict == "needs-fix" and "--only-upgrade" in ev(f).detail
+    assert f.classification.binaries == ["libheif-plugin"] and not f.classification.pins
 
 
 def test_os_gate_strict_dependency_drag_counts_as_covered():
@@ -301,6 +302,48 @@ def test_os_gate_launchpad_without_a_publication_is_missing_evidence_never_r():
     assert "Launchpad has no publication" in ev(f).detail and ev(f).missing
     judged, log = judged_as([f], "rebuild-clearable", BUILD)
     assert judged[0].classification.label is Label.INCONCLUSIVE and "missing evidence" in " ".join(log)
+
+
+PIN_STEP = "RUN apt-get update && apt-get install -y --no-install-recommends libheif1=1.17.6-1ubuntu4.6 ca-certificates"
+PIN_LOG = f"""Step 1/72 : FROM ubuntu:24.04
+Step 30/72 : {PIN_STEP}
+Setting up libheif1:amd64 (1.17.6-1ubuntu4.6) ...
+Step 72/72 : CMD ["bzt"]
+"""
+
+
+def pinned_world(pockets=("Updates",)):
+    http = os_world(["libheif1"])
+    http.on("GET", r"/job/taurus-community-master/14948/consoleText$", FakeResponse(text=PIN_LOG))
+    http.on("GET", re.escape(f"{LP}/+archive/primary?ws.op=getPublishedBinaries&binary_name=libheif1"),
+            FakeResponse(body={"entries": [{"pocket": p, "date_published": "2026-11-01T00:00:00Z",
+                                            "distro_arch_series_link": f"{LP}/noble/amd64"} for p in pockets]}))
+    return http
+
+
+def test_os_gate_exact_pin_records_the_pinned_binaries_and_their_step():
+    # slice2 #41: the pinned branch returned needs-fix without binaries, so no applier could act on it
+    f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD),
+                  make_deps(http=pinned_world(), run=DockerRun()))["findings"][0]
+    c = f.classification
+    assert ev(f).verdict == "needs-fix" and c.label is None
+    assert c.binaries == ["libheif1"] and c.pins == {"libheif1": PIN_STEP}
+    assert "exact pin" in ev(f).detail and "raise the pin to 1.17.6-1ubuntu4.7" in ev(f).detail
+
+
+def test_os_gate_exact_pin_whose_fix_is_not_in_a_noble_pocket_is_inconclusive():
+    f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD),
+                  make_deps(http=pinned_world(pockets=("Proposed",)), run=DockerRun()))["findings"][0]
+    assert ev(f).verdict == "inconclusive" and "no noble pocket publishes libheif1" in ev(f).detail
+    assert f.classification.label is Label.INCONCLUSIVE and not f.classification.pins
+
+
+def test_os_gate_rebuild_clearable_rows_record_their_binaries():
+    # a judge that turns the row into needs-fix leaves the applier names to upgrade
+    http = os_world(["libheif1"], ["2026-08-19T12:36:56Z"])
+    f = os_r_gate(RunState(findings=[gate_row()], master_build=LIBHEIF_BUILD),
+                  make_deps(http=http, run=DockerRun()))["findings"][0]
+    assert ev(f).verdict == "rebuild-clearable" and f.classification.binaries == ["libheif1"]
 
 
 # ---------------------------------------------------------------- Node.js (NodeSource)
