@@ -343,10 +343,14 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
       gate passed and this run did not edit that package (else its edit, not the rebuild, cleared it);
     - flagged at a version at or past the fix: the rebuild installed the fix but the scanner still
       flags it: not-landed, a suppression candidate (scanner_lag), never R;
-    - flagged at the same version, below the fix, or with an unknown fix version: not-landed, it
-      needs a code change (or a human to check).
+    - flagged at the same version: inconclusive. taurus-branch-builder reuses cached layers while
+      master builds --no-cache, so the old version on the branch is not proof that a rebuild of
+      master does not clear it (and never a disproved conclusion);
+    - flagged below the fix, or with an unknown fix version: not-landed, it needs a code change
+      (or a human to check).
     Returns (findings, log lines, disproved): one line per package whose rebuild conclusion the scan
-    disproved (it was rebuild-clearable or inconclusive and did not clear) - write_lesson's input."""
+    disproved (it was rebuild-clearable or inconclusive and did not clear at a new version) -
+    write_lesson's input."""
     build = state.branch_build.number if state.branch_build else None
     edited = {(a.package, part.path) for a in state.applied if a.outcome == "applied"
               for p in state.fix_plan if p.group == a.group for part in p.parts()}
@@ -373,9 +377,12 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
                     c = relabel(f, c, "now rebuild-clearable", Label.REBUILD_CLEARABLE, text=text, evidence=[
                         *c.evidence, Evidence(kind=Pending.R_GATE, verdict="rebuild-clearable", detail=text)])
             elif b.version == f.version:
-                c = relabel(f, c, "rebuild kept the old version", Label.NOT_LANDED,
-                            text=f"{where} rebuilt the image and still installed {b.version}: the rebuild does not "
-                                 "bring the fix in, it needs a code change")
+                # taurus-branch-builder reuses cached layers, master builds --no-cache: the same old version
+                # on the branch proves neither way (vulnerability_history.md), so no lesson is drawn from it
+                text = (f"{where} still installed {b.version}, but the branch build may have reused cached "
+                        "layers (master builds --no-cache): not proof either way")
+                c = relabel(f, c, "same version on the branch, maybe cached layers", Label.INCONCLUSIVE, text=text,
+                            evidence=[*c.evidence, Evidence(kind=Pending.R_GATE, verdict="inconclusive", detail=text)])
             else:
                 fixed = c.fixed_versions or classify.fixed_versions(b.fix_status)
                 past = _at_or_past_fix(f, b.version, fixed)

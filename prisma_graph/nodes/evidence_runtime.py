@@ -74,7 +74,7 @@ def _node_verdict(f, node: NodeSources, dockerfile_major, build):
                        label=Label.REBUILD_CLEARABLE, **fixable)
     if w == "window":
         return resolve(f, kind, "inconclusive", window_detail(f"Node.js {fix}", released, build), src,
-                       label=Label.INCONCLUSIVE, **fixable)
+                       label=Label.INCONCLUSIVE, window=True, **fixable)
     return resolve(f, kind, "inconclusive", f"Node.js {fix} was released {released.date()}, before the build started, "
                    f"yet the image runs {installed}: investigate", src, label=Label.INCONCLUSIVE, **fixable)
 

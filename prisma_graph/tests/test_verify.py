@@ -388,15 +388,48 @@ def test_the_branch_rebuild_settles_every_row_left_to_the_rebuild():
     assert by["tar"].label is Label.NOT_LANDED and by["tar"].scanner_lag
     assert by["tar"].note.startswith("branch build #700 installed 1.35-0.5 (fixed in 1.35-0.5), but the scanner")
     assert by["cups"].label is Label.NOT_LANDED and by["cups"].scanner_lag
-    assert by["keep"].label is Label.NOT_LANDED and not by["keep"].scanner_lag      # rebuild kept the old version
+    # same version on the branch: maybe cached layers (master builds --no-cache), not proof either way
+    assert by["keep"].label is Label.INCONCLUSIVE and not by["keep"].scanner_lag
     assert by["gone"].label is Label.REBUILD_CLEARABLE                             # the rebuild cleared it
     assert by["gone"].evidence[-1].verdict == "rebuild-clearable"                  # the PR line shows why
     assert by["npmish"].label is Label.INCONCLUSIVE                                # untouched
     c = count((f, f.classification) for f in final.findings)
     assert c.rebuild_clearable == 1
     assert "settle_rebuild: installed but still flagged: cups, tar" in out["log"]
-    assert [d.split(" (")[0] for d in out["disproved"]] == ["tar 1.35-0.4", "cups 2.4-7.14", "keep 1.0"]
+    assert [d.split(" (")[0] for d in out["disproved"]] == ["tar 1.35-0.4", "cups 2.4-7.14"]
     assert out["disproved"][0].startswith("tar 1.35-0.4 (CVE-T): judged rebuild-clearable; branch build #700")
+
+
+def test_the_same_version_on_a_cached_branch_build_is_inconclusive_never_disproved():
+    """slice5 #48: taurus-branch-builder reuses cached layers, master builds --no-cache. A row still at the
+    same version on the branch is not proof a rebuild does not fix it: inconclusive, no lesson input,
+    and never counted R (so no R-only PR is opened on it)."""
+    from prisma_graph.nodes import deliver
+    from prisma_graph.tests.test_deliver import deps_for
+    rows = [os_row("CVE-K", "keep", "1.0", Label.REBUILD_CLEARABLE),
+            os_row("CVE-I", "inc", "1.0", Label.INCONCLUSIVE, "inconclusive")]
+    flagged = [("CVE-K", "keep", "1.0", "package", "medium"), ("CVE-I", "inc", "1.0", "package", "medium")]
+    out, final, by = settled(rows, flagged)
+    for pkg in ("keep", "inc"):
+        assert by[pkg].label is Label.INCONCLUSIVE and not by[pkg].scanner_lag
+        assert "may have reused cached layers" in by[pkg].note
+        assert by[pkg].evidence[-1].verdict == "inconclusive"
+    assert out["disproved"] == []
+    assert "settle_rebuild: same version on the branch, maybe cached layers: inc, keep" in out["log"]
+    counts = count((f, f.classification) for f in final.findings)
+    assert counts.rebuild_clearable == 0
+    # no fix PR (the gate is set aside) and nothing rebuild-clearable left: no R-only PR
+    state = final.model_copy(update={"gate": None, "counts": counts})
+    assert deliver.decide_delivery(state, deps_for())["delivery"] is not deliver.PrKind.R_ONLY
+
+
+def test_an_in_window_row_the_branch_scan_shows_gone_is_still_promoted_on_that_evidence():
+    """The window refusal binds the model (judge_rebuild); the branch scan is evidence: gone, the gate
+    passed and this run did not edit it -> rebuild-clearable."""
+    w = os_row("CVE-W", "inwin", "1.0", Label.INCONCLUSIVE, "inconclusive")
+    w.classification.evidence[-1].window = True
+    _, _, by = settled([w], [])
+    assert by["inwin"].label is Label.REBUILD_CLEARABLE
 
 
 def test_a_new_version_still_below_the_fix_or_with_no_known_fix_is_never_a_suppression_candidate():
@@ -447,7 +480,7 @@ def test_a_disproved_model_call_names_the_model_and_its_lesson_for_the_lesson_st
     judged = judged.model_copy(update={"classification": c.model_copy(update={"evidence": c.evidence + [
         Evidence(kind=Pending.JUDGMENT, verdict="rebuild-clearable", detail="published after the push "
                  "(lesson: libj clears on rebuild)")]})})
-    out, _, by = settled([judged], [("CVE-J", "libj", "1.0", "package", "medium")])
+    out, _, by = settled([judged], [("CVE-J", "libj", "1.1", "package", "medium")])     # still below the fix 9
     assert by["libj"].label is Label.NOT_LANDED
     assert out["disproved"][0].startswith("libj 1.0 (CVE-J): judged rebuild-clearable (the model's call, not the "
                                           "evidence steps': published after the push (lesson: libj clears on rebuild))")

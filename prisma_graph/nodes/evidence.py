@@ -24,16 +24,18 @@ PYTHON_TYPES = {FixType.PYTHON_BZT_TOOLS, FixType.PYTHON_REQUIREMENTS, FixType.P
 
 
 def resolve(f: Finding, kind: Pending, verdict: str, detail: str, sources=(), missing: bool = False,
-            **changes) -> Finding:
+            window: bool = False, **changes) -> Finding:
     """The finding with `kind` no longer pending, the evidence recorded, and classification changes applied.
-    `missing`: the verdict is inconclusive because a lookup failed or a fact is unknown (Evidence.missing)."""
+    `missing`: the verdict is inconclusive because a lookup failed or a fact is unknown (Evidence.missing).
+    `window`: the verdict is inconclusive because the fix was published inside the build window (Evidence.window)."""
     c = f.classification
     pending = [p for p in c.pending if p is not kind]
     if "pending" in changes:
         pending = [p for p in changes.pop("pending") if p is not kind]
     new_c = c.model_copy(update={"pending": pending,
                                  "evidence": c.evidence + [Evidence(kind=kind, verdict=verdict, detail=detail,
-                                                                    sources=list(sources), missing=missing)],
+                                                                    sources=list(sources), missing=missing,
+                                                                    window=window)],
                                  **changes})
     return f.model_copy(update={"classification": new_c})
 
@@ -158,6 +160,8 @@ def npm_python_evidence(state: RunState, deps: Deps) -> dict:
 INCONCLUSIVE = dict(label=Label.INCONCLUSIVE)
 # inconclusive because a lookup failed or a fact is unknown: never proof that a rebuild clears it
 MISSING = dict(label=Label.INCONCLUSIVE, missing=True)
+# inconclusive because the fix was published inside the master build window: never rebuild-clearable
+WINDOW = dict(label=Label.INCONCLUSIVE, window=True)
 
 
 def _npm_internal(f: Finding, dockerfile: str, registry: NpmRegistry, cli: NpmCli, build) -> Finding:
@@ -199,7 +203,8 @@ def _npm_internal(f: Finding, dockerfile: str, registry: NpmRegistry, cli: NpmCl
         if fixing_version(then, fixed):
             what = "already bundled" if version == at_start else "inside the build window bundled"
             return resolve(f, kind, "inconclusive", f"npm {version} (current {when_}) {what} {then} (fixed), yet "
-                           "the image is flagged: investigate", src, **INCONCLUSIVE)
+                           "the image is flagged: investigate", src,
+                           **(INCONCLUSIVE if version == at_start else WINDOW))
     return resolve(f, kind, "rebuild-clearable",
                    f"the build installed npm {at_start} bundling {cli.bundled(at_start, key)}; npm {latest} "
                    f"(released {cli.released(latest)}) bundles {bundled}: `npm i -g npm@{npm_major}` picks it up on "
@@ -257,7 +262,7 @@ def _npm_tool(f: Finding, deps: Deps, dockerfile: str, registry: NpmRegistry, si
                        f"image was pushed; a rebuild resolves {resolved}{note}", src, label=Label.REBUILD_CLEARABLE)
     if w == "window":
         return resolve(f, kind, "inconclusive", window_detail(f"{name} {fix}", published, build) + note, src,
-                       **INCONCLUSIVE)
+                       **WINDOW)
     return resolve(f, kind, "inconclusive", f"{name} {fix} was published {published.isoformat()}, before the build "
                    f"started, and a rebuild resolves {resolved}, yet the image is flagged: investigate{note}", src,
                    **INCONCLUSIVE)
@@ -286,7 +291,7 @@ def _python_bzt_tools(f: Finding, deps: Deps, build) -> Finding:
                        "the image was pushed", src, label=Label.REBUILD_CLEARABLE)
     if w == "window":
         return resolve(f, kind, "inconclusive", window_detail(f"{f.package} {fix}", uploaded, build), src,
-                       **INCONCLUSIVE)
+                       **WINDOW)
     return resolve(f, kind, "needs-fix", f"{f.package} {fix} was uploaded {uploaded.isoformat()}, before the build "
                    f"started, and is still flagged: pip_constraints is the lever (not requirements.txt)", src)
 

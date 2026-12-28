@@ -113,7 +113,8 @@ build it is not rebuild-clearable. That is the evidence steps' proposal: `judge_
 model reading `lessons_learned.md`) makes the decision per package, and the code keeps its
 own verdict when the answer is missing, unknown or cites a lesson that is not in the file,
 when it calls a row with missing evidence (a lookup failed or a fact is unknown, flagged by the
-evidence steps) rebuild-clearable, when it overrules "a rebuild does not fix it" without a
+evidence steps) or a row whose fix was published inside the build window rebuild-clearable (the
+window refusal holds even with a lesson), when it overrules "a rebuild does not fix it" without a
 lesson, or when it turns an inconclusive row into a fix without a lesson
 (the pre-PR re-check asks it again for the rows it promotes). An Ubuntu-archive row whose Prisma
 Fix Status is not "fixed in" (needed, deferred, ...) is never rebuild-clearable and never a fix,
@@ -123,7 +124,8 @@ the image runs the fix (it still runs the vulnerable version until the next rebu
 The branch build is itself a rebuild, so its scan settles
 every row left to the rebuild: gone means rebuild-clearable; still flagged at a newer version
 means the scanner lags the distro (not-landed, a suppression candidate, never R); still flagged
-at the same version means the rebuild does not bring the fix in (not-landed).
+at the same version is inconclusive, not proof either way: taurus-branch-builder may reuse cached
+layers while master builds `--no-cache`, so no lesson is drawn from it.
 
 `jenkins_trigger` covers every Jenkins job the run triggers: the baseline scan and
 `taurus-branch-builder`. The equivalent of telling the skill "don't push, don't create

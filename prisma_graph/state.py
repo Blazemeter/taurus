@@ -139,6 +139,9 @@ class Evidence(BaseModel):
     # an inconclusive rebuild verdict because a lookup failed or a fact could not be determined:
     # nothing was learned, so it never proves a rebuild clears the row (judge_rebuild refuses R on it)
     missing: bool = False
+    # an inconclusive rebuild verdict because the fix was published inside the master build window
+    # (between build start and the image push): never rebuild-clearable (judge_rebuild refuses R on it)
+    window: bool = False
 
 
 class Classification(BaseModel):

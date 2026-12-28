@@ -6,8 +6,9 @@ per row (`code_verdict`); the model decides, per package group, and may follow a
 code knows nothing about (a package a rebuild did not clear before, a source whose dates mislead).
 Its answer is checked in code: an unknown verdict, a missing answer or a lesson title that is
 not in the file leaves the code's verdict in place, and so does a rebuild-clearable answer on a
-row with missing rebuild evidence (a lookup failed or a fact is unknown: Evidence.missing), or on
-a row the code found a rebuild does not fix unless a lesson says otherwise, and a needs-fix answer
+row with missing rebuild evidence (a lookup failed or a fact is unknown: Evidence.missing), on a
+row whose fix was published inside the master build window (Evidence.window, even with a lesson),
+or on a row the code found a rebuild does not fix unless a lesson says otherwise, and a needs-fix answer
 on an inconclusive row unless a lesson says so (ambiguity is never resolved by a fix).
 A model failure is a caveat, never a stop.
 Afterwards the branch scan settles every rebuild verdict against what the rebuild really
@@ -57,7 +58,7 @@ the image clears each one (no code change), or whether it needs a code fix.
 The run's code already gathered the evidence per package group and proposed a verdict
 (`code_verdict`). You make the decision. Answer every group with one `verdict`:
 - "rebuild-clearable": a rebuild of the unchanged Dockerfile installs a fixed version (the fix was
-  published after the image's build started, and an unpinned step picks it up). Merging any commit
+  published after the image was pushed, and an unpinned step picks it up). Merging any commit
   to master republishes the image, so no code change is made for it;
 - "needs-fix": a rebuild does not clear it; a code change is needed (the next step plans it);
 - "inconclusive": the evidence does not decide it; monitor, change nothing;
@@ -69,8 +70,9 @@ package a rebuild did not clear before, for a reason that still holds), follow i
 "### " title in `lesson`, exactly as written. Otherwise judge the evidence. A failed or missing
 lookup (evidence marked `"missing": true`) is never proof that a rebuild clears a row, and neither
 is your own reading against evidence that a rebuild does not fix it: only a lesson can overrule
-that. An inconclusive `code_verdict` is never turned into "needs-fix" without a lesson: ambiguity
-is never resolved by a code change. A group's verdict
+that. A fix published inside the master build window (evidence marked `"window": true`) is never
+rebuild-clearable, whatever a lesson says. An inconclusive `code_verdict` is never turned into
+"needs-fix" without a lesson: ambiguity is never resolved by a code change. A group's verdict
 covers all its CVEs (`other_cves` lists the ones whose facts differ). If you are not sure,
 answer "inconclusive".
 `reason` is one or two sentences a reviewer can check against the evidence and the lessons.
@@ -107,7 +109,8 @@ def _facts(f: Finding) -> tuple:
 
 def _evidence(c) -> list:
     return [{"kind": e.kind.value, "verdict": e.verdict, "detail": e.detail, "sources": e.sources,
-             **({"missing": True} if e.missing else {})} for e in c.evidence]
+             **({"missing": True} if e.missing else {}), **({"window": True} if e.window else {})}
+            for e in c.evidence]
 
 
 def _describe(gid: str, rows: List[Finding]) -> dict:
@@ -131,6 +134,12 @@ def _missing_evidence(c) -> bool:
     return any(e.missing for e in c.evidence if e.kind in REBUILD_EVIDENCE)
 
 
+def _in_window(c) -> bool:
+    """Any rebuild evidence of the row says the fix was published inside the master build window:
+    the build step may have run before or after it, so a rebuild clearing it is never proven."""
+    return any(e.window for e in c.evidence if e.kind in REBUILD_EVIDENCE)
+
+
 def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -> Tuple[Optional[str], str]:
     """(the verdict to apply or None to keep the code's, why) - the code check on the model's answer."""
     if j is None:
@@ -148,6 +157,9 @@ def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -
         if _missing_evidence(c):
             return None, ("rebuild-clearable on missing evidence (a lookup failed or a fact is unknown), which is "
                           "never proof: the code's verdict stands")
+        if any(_in_window(r.classification) for r in rows):      # one verdict covers every row of the group
+            return None, ("rebuild-clearable on a fix published inside the master build window, which is never R "
+                          "(not even with a lesson): the code's verdict stands")
         if c.label is None and not j.lesson:
             return None, ("rebuild-clearable where the evidence shows a rebuild does not fix it, without a lesson: "
                           "the code's verdict stands")

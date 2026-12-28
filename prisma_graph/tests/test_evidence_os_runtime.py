@@ -200,6 +200,9 @@ def test_os_gate_fix_published_inside_the_build_window_is_inconclusive():
     f = os_r_gate(RunState(findings=[gate_row()], master_build=LIBHEIF_BUILD),
                   make_deps(http=http, run=DockerRun()))["findings"][0]
     assert ev(f).verdict == "inconclusive" and "inside the build window" in ev(f).detail and not ev(f).missing
+    assert ev(f).window
+    judged, log = judged_as([f], "rebuild-clearable", LIBHEIF_BUILD)
+    assert judged[0].classification.label is Label.INCONCLUSIVE and "build window" in " ".join(log)
 
 
 def test_launchpad_queries_encode_plus_signs():
@@ -330,6 +333,15 @@ def test_node_same_major_fix_released_after_build_start_is_rebuild_clearable():
     http = node_world({"cve": ["CVE-2026-48930"], "vulnerable": "22.x", "patched": "^22.24.0"})
     f = nodejs_upstream(RunState(findings=[node_row()], master_build=BUILD), make_deps(http=http))["findings"][0]
     assert ev(f).verdict == "rebuild-clearable" and f.classification.bucket is Bucket.FIXABLE
+
+
+def test_node_fix_released_inside_the_build_window_is_flagged_window_never_r():
+    http = node_world({"cve": ["CVE-2026-48930"], "vulnerable": "22.x", "patched": "^22.24.0"})
+    build = MasterBuild(number=1, started_at="2026-12-04T23:00:00Z", finished_at="2026-12-05T01:00:00Z")
+    f = nodejs_upstream(RunState(findings=[node_row()], master_build=build), make_deps(http=http))["findings"][0]
+    assert ev(f).verdict == "inconclusive" and ev(f).window and not ev(f).missing
+    judged, _ = judged_as([f], "rebuild-clearable", build)
+    assert judged[0].classification.label is Label.INCONCLUSIVE
 
 
 def test_node_fix_only_in_a_later_major_is_manual():

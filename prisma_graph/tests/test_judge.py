@@ -168,6 +168,25 @@ def test_missing_evidence_anywhere_in_the_row_blocks_rebuild_clearable(monkeypat
     assert "missing evidence" in " ".join(out["log"])
 
 
+def test_a_fix_published_inside_the_build_window_is_never_rebuild_clearable_even_with_a_lesson(monkeypatch):
+    # user decision: the build window is never R; the facts are complete (no missing flag), a lesson changes nothing
+    rows = [row(label=Label.INCONCLUSIVE, verdict="inconclusive")]
+    rows[0].classification.evidence[-1] = Evidence(kind=Pending.R_GATE, verdict="inconclusive", window=True,
+                                                   detail="libfoo1 1.1 was published inside the build window")
+    for lesson in (None, "`tar` is not cleared by a rebuild"):
+        out, llm = run(rows, answer(("g1", "rebuild-clearable", "published while the build ran", lesson)), monkeypatch)
+        assert out["findings"][0].classification.label is Label.INCONCLUSIVE
+        assert "inside the master build window" in " ".join(out["log"])
+        assert '"window": true' in llm.calls[0][1][1][1]          # the model sees the flag
+    # one verdict covers the group: an in-window CVE that is not the group's first row still blocks R
+    first = row(label=Label.INCONCLUSIVE, verdict="inconclusive")
+    second = row("CVE-2", label=Label.INCONCLUSIVE, verdict="inconclusive")
+    second.classification.evidence[-1] = Evidence(kind=Pending.R_GATE, verdict="inconclusive", window=True,
+                                                  detail="published inside the build window")
+    out, _ = run([first, second], answer(("g1", "rebuild-clearable", "late", None)), monkeypatch)
+    assert [f.classification.label for f in out["findings"]] == [Label.INCONCLUSIVE, Label.INCONCLUSIVE]
+
+
 def test_an_inconclusive_row_becomes_a_fix_only_on_a_lesson(monkeypatch):
     # SKILL.md: ambiguous evidence -> add nothing, never resolve it with a pin or an entry
     rows = [row(label=Label.INCONCLUSIVE, verdict="inconclusive")]

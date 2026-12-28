@@ -147,6 +147,7 @@ class _OsGate:
         kind = Pending.R_GATE
         inconclusive = dict(label=Label.INCONCLUSIVE)
         missing = dict(label=Label.INCONCLUSIVE, missing=True)    # a lookup failed or a fact is unknown
+        window = dict(label=Label.INCONCLUSIVE, window=True)      # the fix was published inside the build window
         if f.classification.fix_type is FixType.PYTHON_DISTRO:
             return resolve(f, kind, "inconclusive", "distro-Python provenance needs the Debian package name behind "
                            f"{f.path}; not automated yet", **missing)
@@ -205,7 +206,7 @@ class _OsGate:
             w = when(pushed, self.build)
             if w == "window":
                 return resolve(f, kind, "inconclusive", window_detail("ubuntu:24.04", pushed, self.build), src,
-                               **inconclusive)
+                               **window)
             if w == "before":
                 return resolve(f, kind, "inconclusive", f"ubuntu:24.04 already shipped the fix when the build started "
                                f"({pushed.isoformat()}), yet the image is flagged: investigate", src, **inconclusive)
@@ -224,7 +225,7 @@ class _OsGate:
         w = when(published, self.build)
         if w == "window":
             return resolve(f, kind, "inconclusive", window_detail(f"{probe} {fixed}", published, self.build), src,
-                           **inconclusive)
+                           **window)
         if w == "after":
             details.insert(0, f"{probe} {fixed} was published {published.isoformat()}, after the image was pushed; "
                               f"{probe} is installed unpinned (step: {logged[probe][1][:80]})")

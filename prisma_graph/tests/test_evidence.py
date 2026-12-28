@@ -197,6 +197,13 @@ def test_bzt_tools_python_fix_uploaded_before_build_start_needs_a_constraint():
     assert ev(f["findings"][0]).verdict == "needs-fix" and "pip_constraints" in ev(f["findings"][0]).detail
 
 
+def test_bzt_tools_python_fix_uploaded_inside_the_build_window_is_flagged_window():
+    http = pypi(FakeHttp(), "urllib3", "2.8.0", "2026-12-03T12:45:00Z")
+    f = npm_python_evidence(state(finding(BZT_PY, "fixed in 2.8.0", "urllib3", "2.7.0")),
+                            make_deps(http=http))["findings"][0]
+    assert ev(f).verdict == "inconclusive" and ev(f).window and not ev(f).missing
+
+
 def test_bzt_tools_python_without_a_pypi_upload_time_is_missing_evidence_never_r():
     http = FakeHttp()
     http.on("GET", re.escape("https://pypi.org/pypi/urllib3/2.8.0/json") + "$", FakeResponse(body={"urls": []}))
@@ -313,14 +320,14 @@ def test_npm_internal_fixed_npm_released_inside_the_build_window_is_inconclusive
     http = npm_cli(FakeHttp(), {"11.21.2": ("2026-11-01T00:00:00Z", {"node_modules/tar": "7.5.22"}),
                                 "11.21.3": ("2026-12-03T12:40:00Z", {"node_modules/tar": "8.0.1"})})
     out = npm_python_evidence(state(finding(TAR)), make_deps(http=http))["findings"][0]
-    assert ev(out).verdict == "inconclusive" and "inside the build window" in ev(out).detail
+    assert ev(out).verdict == "inconclusive" and "inside the build window" in ev(out).detail and ev(out).window
 
 
 def test_tool_rebuild_fix_published_inside_the_window_is_inconclusive():
     run = FakeRun({("newman",): {"node_modules/csv-parse": {"version": "7.0.3"}}})
     out = npm_python_evidence(state(finding(CSV_PARSE, "fixed in 7.0.2", "csv-parse", "4.16.3")),
                               make_deps(http=newman_world(csv_time="2026-12-03T12:45:00Z"), run=run))["findings"][0]
-    assert ev(out).verdict == "inconclusive" and "inside the build window" in ev(out).detail
+    assert ev(out).verdict == "inconclusive" and "inside the build window" in ev(out).detail and ev(out).window
 
 
 def test_npm_simulation_uses_the_images_npm_major_and_an_isolated_cache():
