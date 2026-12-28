@@ -122,7 +122,8 @@ whatever the gate or the model says: the scanner has no fixed version, so it fla
 every version. When Ubuntu has released a fix for it, the report lists it for suppression once
 the image runs the fix (it still runs the vulnerable version until the next rebuild).
 The branch build is itself a rebuild, so its scan settles
-every row left to the rebuild: gone means rebuild-clearable; still flagged at a newer version
+every row left to the rebuild: gone means rebuild-clearable (never for a fix published inside
+the build window, which stays inconclusive); still flagged at a newer version
 means the scanner lags the distro (not-landed, a suppression candidate, never R); still flagged
 at the same version is inconclusive, not proof either way, when its install step may come from a
 cached layer (taurus-branch-builder reuses cached layers while master builds `--no-cache`): the

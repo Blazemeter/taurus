@@ -32,6 +32,7 @@ from prisma_graph.evidence import dpkg, versions
 from prisma_graph.evidence.npm import tool_dir_of
 from prisma_graph.evidence.pypi_osv import matching, osv_vulns
 from prisma_graph.evidence.ubuntu import FEED
+from prisma_graph.nodes.judge import _in_window
 from prisma_graph.scanparse import parse_json
 from prisma_graph.state import (AppliedFix, BranchBuild, Bucket, Evidence, Finding, FixType, FixVerdict, GateResult,
                                 Label, NewCve, Pending, PlannedFix, Recipe, RunState)
@@ -423,7 +424,8 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
     """The branch build IS a rebuild, so its scan settles every row left to the rebuild (SKILL.md
     step 15: R is only what a rebuild actually clears):
     - gone from the branch scan: rebuild-clearable. An inconclusive row is promoted only when the
-      gate passed and this run did not edit that package (else its edit, not the rebuild, cleared it);
+      gate passed and this run did not edit that package (else its edit, not the rebuild, cleared it),
+      and never when its fix was published inside the master build window (inconclusive, never R);
     - flagged at a version at or past the fix: the rebuild installed the fix but the scanner still
       flags it: not-landed, a suppression candidate (scanner_lag), never R;
     - flagged at the same version: inconclusive when the row's install step may come from a cached
@@ -458,7 +460,8 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
             b = _branch_row(state, f)
             where = f"branch build #{build}"
             if b is None:
-                if c.label is Label.INCONCLUSIVE and gate.outcome == "passed" and (f.package, f.path) not in edited:
+                if (c.label is Label.INCONCLUSIVE and gate.outcome == "passed" and (f.package, f.path) not in edited
+                        and not _in_window(c)):
                     text = f"{where} rebuilt the image and the scan no longer flags it"
                     c = relabel(f, c, "now rebuild-clearable", Label.REBUILD_CLEARABLE, text=text, evidence=[
                         *c.evidence, Evidence(kind=Pending.R_GATE, verdict="rebuild-clearable", detail=text)])

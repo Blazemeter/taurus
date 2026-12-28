@@ -548,13 +548,15 @@ def test_an_exactly_pinned_row_at_the_same_version_is_not_landed_never_cached():
     assert by["pinned"].label is Label.NOT_LANDED and "exact apt pin" in by["pinned"].note
 
 
-def test_an_in_window_row_the_branch_scan_shows_gone_is_still_promoted_on_that_evidence():
-    """The window refusal binds the model (judge_rebuild); the branch scan is evidence: gone, the gate
-    passed and this run did not edit it -> rebuild-clearable."""
+def test_an_in_window_row_stays_inconclusive_even_when_the_branch_scan_shows_it_gone():
+    """A fix published inside the master build window is inconclusive, never R (SKILL.md): gone from
+    the branch scan, the gate passed and this run did not edit it still does not promote it."""
     w = os_row("CVE-W", "inwin", "1.0", Label.INCONCLUSIVE, "inconclusive")
     w.classification.evidence[-1].window = True
-    _, _, by = settled([w], [])
-    assert by["inwin"].label is Label.REBUILD_CLEARABLE
+    g = os_row("CVE-G", "outwin", "1.0", Label.INCONCLUSIVE, "inconclusive")
+    _, _, by = settled([w, g], [])
+    assert by["inwin"].label is Label.INCONCLUSIVE
+    assert by["outwin"].label is Label.REBUILD_CLEARABLE
 
 
 def test_a_new_version_still_below_the_fix_or_with_no_known_fix_is_never_a_suppression_candidate():
