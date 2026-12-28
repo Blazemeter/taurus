@@ -12,11 +12,11 @@ from typing import Dict, List, Optional
 from prisma_graph.classify import R_CANDIDATES, _fix_type, count
 from prisma_graph.deps import Deps
 from prisma_graph.evidence.npm import (NpmCli, NpmRegistry, latest_npm, npm_internal_key, npm_name_from_path,
-                                       npm_spec, simulate_tool_dir, tool_dir_of, tool_dir_overrides)
+                                       npm_spec, pinners, simulate_tool_dir, tool_dir_of, tool_dir_overrides)
 from prisma_graph.evidence.pypi_osv import (PyPI, candidates, fix_events, matching, normalize_pypi, osv_vulns,
                                             pip_constraints)
 from prisma_graph.evidence.versions import compare, fixing_version, parse, sort_versions
-from prisma_graph.state import Bucket, Evidence, Finding, FixType, Label, Pending, RunState
+from prisma_graph.state import Bucket, Evidence, Finding, FixType, Label, Pending, Pinner, RunState
 
 NPM_TYPES = {FixType.NPM_OVERRIDE_NEWMAN, FixType.NPM_OVERRIDE_MOCHA, FixType.NPM_DIRECT}
 PYTHON_TYPES = {FixType.PYTHON_BZT_TOOLS, FixType.PYTHON_REQUIREMENTS, FixType.PYTHON_SETUPTOOLS_VENDORED,
@@ -242,6 +242,9 @@ def _npm_tool(f: Finding, deps: Deps, dockerfile: str, registry: NpmRegistry, si
     name = npm_name_from_path(f.path) or f.package
     fixed = f.classification.fixed_versions
     src = [f"npm install --package-lock-only {' '.join(tool_dirs[tool_dir])} (today) -> {key}"]
+    # recorded for an override's removal marker (appliers.npm_override)
+    f = f.model_copy(update={"classification": f.classification.model_copy(update={
+        "pinners": [Pinner(package=p, version=v, spec=s) for p, v, s in pinners(lock, name)]})})
     if resolved is None:
         return resolve(f, kind, "inconclusive", f"today's resolution no longer installs {key}{note}", src,
                        **INCONCLUSIVE)

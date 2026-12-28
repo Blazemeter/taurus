@@ -2,6 +2,7 @@
 coverage gate, local commit. Real git against temp repos; docker / tests / the model scripted."""
 import subprocess
 from datetime import date
+from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -12,6 +13,7 @@ from prisma_graph.fixes.edit_agent import AgentTools, run_edit_agent
 from prisma_graph.nodes import fixing
 from prisma_graph.state import Finding, FixType, Label, PlannedFix, Recipe, RunState
 from prisma_graph.tests.fakes import FIXTURES, FakeLLM, Shell, git_repo
+from prisma_graph.tests.test_appliers import SEMVER_MARKER, SEMVER_PINNERS as PINNERS
 from prisma_graph.tests.helpers import make_deps
 
 REPO_FILES = {rel: (FIXTURES / "repo" / rel).read_text()
@@ -163,7 +165,7 @@ def test_the_diff_guard_rejects_a_change_outside_the_recipe_file(repo, monkeypat
     state = prepared(repo, deps, plan(Recipe.REQUIREMENTS_PIN, "urllib3", "2.9.0"))
     wt = repo / ".worktrees" / state.fix_branch
 
-    def sneaky(worktree, package, target):
+    def sneaky(worktree, package, target, cves=()):
         (worktree / "Dockerfile").write_text((worktree / "Dockerfile").read_text() + "# extra\n")
         return ["requirements.txt"], "pinned"
     monkeypatch.setattr(fixing.appliers, "requirements_pin", sneaky)
@@ -669,6 +671,18 @@ DPKG = "/var/lib/dpkg/status"
 SHADOW_OLD, SHADOW_NEW = "1:4.13+dfsg1-4ubuntu3.2", "1:4.13+dfsg1-4ubuntu3.4"
 
 
+def test_an_override_whose_pinners_are_unknown_is_marked_not_verified_and_reported(repo):
+    deps = make_deps(run=Shell(), http=_newman_http())
+    deps.repo_root = repo
+    state = prepared(repo, deps, plan(Recipe.NPM_OVERRIDE, "semver", "7.8.6", SEMVER_A, version="7.6.3",
+                                      fix_type=FixType.NPM_OVERRIDE_NEWMAN, cves=["CVE-2026-137201"]))
+    out = fixing.apply_fixes(state, deps)
+    assert out["applied"][0].outcome == "applied"
+    text = (Path(state.worktree) / "Dockerfile").read_text()
+    assert '# remove "semver" when every package in the newman tree that requires semver declares' in text
+    assert any("pinners not verified" in c and "semver" in c for c in out["caveats"])
+
+
 def _newman_http(http=None):
     from prisma_graph.tests.fakes import FakeHttp, npm_registry
     return npm_registry(http or FakeHttp(), "newman", ["6.2.3"])
@@ -708,8 +722,8 @@ def test_build_20_replay_semver_at_two_paths_is_one_fix_and_two_cves_fixed(repo)
 
     findings = [rows("CVE-2026-150246", "shadow", SHADOW_OLD, DPKG, f"fixed in {SHADOW_NEW}", "package",
                      binaries=["login", "passwd"]),
-                rows("CVE-2026-137201", "semver", "7.6.3", SEMVER_A, "fixed in 7.8.6", "nodejs"),
-                rows("CVE-2026-137201", "semver", "7.5.4", SEMVER_B, "fixed in 7.8.6", "nodejs")]
+                rows("CVE-2026-137201", "semver", "7.6.3", SEMVER_A, "fixed in 7.8.6", "nodejs", pinners=PINNERS),
+                rows("CVE-2026-137201", "semver", "7.5.4", SEMVER_B, "fixed in 7.8.6", "nodejs", pinners=PINNERS)]
     decisions = [{"group": "g1", "action": "apply", "recipe": "os-only-upgrade", "target_version": SHADOW_NEW,
                   "reason": "unpinned base-image binaries"}] + [
                  {"group": g, "action": "apply", "recipe": "npm-override", "target_version": "7.8.6",
@@ -734,6 +748,10 @@ def test_build_20_replay_semver_at_two_paths_is_one_fix_and_two_cves_fixed(repo)
     applied = fixing.apply_fixes(state, deps)
     assert [a.outcome for a in applied["applied"]] == ["applied", "applied"]
     assert all(f.classification.label is None for f in applied["findings"])
+    # the override's removal marker names all three pinners (PR #2079 rule), so no caveat
+    dockerfile = (Path(state.worktree) / "Dockerfile").read_text()
+    assert SEMVER_MARKER + "RUN npm install newman" in dockerfile
+    assert not any("pinners not verified" in c for c in applied["caveats"])
     state = state.model_copy(update={**applied, "scan": ScanRef(image_url="blazemeter/taurus:unstable",
                                                                 status=ScanStatus.SUCCESS, build_number=400),
                                      "branch_build": BranchBuild(number=700, image=IMAGE, result="SUCCESS")})

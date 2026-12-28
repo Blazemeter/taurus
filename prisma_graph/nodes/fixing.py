@@ -124,9 +124,11 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
     r = plan.recipe
     if r in (Recipe.REQUIREMENTS_PIN, Recipe.SETUPTOOLS_PIN):
         package = "setuptools" if r is Recipe.SETUPTOOLS_PIN else plan.package
-        return (*appliers.requirements_pin(wt, package, plan.target_version), [])
+        files, detail = appliers.requirements_pin(wt, package, plan.target_version, plan.cves)
+        return files, detail, _unverified_pin(detail, package)
     if r is Recipe.PIP_CONSTRAINT:
-        return (*appliers.pip_constraint(wt, plan.package, plan.target_version), [])
+        files, detail = appliers.pip_constraint(wt, plan.package, plan.target_version, plan.cves)
+        return files, detail, _unverified_pin(detail, plan.package)
     if r is Recipe.NPM_DIRECT_BUMP:
         return (*appliers.npm_direct_bump(wt, plan.package, plan.target_version), [])
     if r is Recipe.NPM_OVERRIDE:
@@ -134,7 +136,13 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
         _, guard = tool_dir_overrides((wt / "Dockerfile").read_text(), tool_dir or "")
         current = NpmRegistry(deps.web).dist_tag(guard[0]) if guard else None
         name = npm_name_from_path(plan.path) or plan.package
-        return (*appliers.npm_override(wt, tool_dir, name, plan.target_version, current), [])
+        pinners = list({(p.package, p.version, p.spec): p for f in _os_rows(plan, state)
+                        for p in f.classification.pinners}.values())
+        files, detail = appliers.npm_override(wt, tool_dir, name, plan.target_version, current,
+                                              sorted(pinners, key=lambda p: (p.package, p.version)), plan.cves)
+        return files, detail, ([] if pinners else [
+            f"the {name} override's removal marker could not name the packages that require {name} "
+            f"({appliers.PINNERS_NOT_VERIFIED}): list them from the resolved tree before removing it"])
     if r is Recipe.OS_PIN_BUMP:
         rows = _os_rows(plan, state)
         pinned = sorted({b for f in rows for b in f.classification.pins})
@@ -166,6 +174,14 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
                         and f.version in versions for v in f.classification.fixed_versions})
         return _agent(plan, deps, wt, fixed)
     raise appliers.ApplyError(f"no applier for {r.value}")
+
+
+def _unverified_pin(detail: str, package: str) -> List[str]:
+    """A new transitive pin's marker cannot name what requires the package: say so in the report."""
+    if not detail.endswith(appliers.NEW_PIN):
+        return []
+    return [f"new transitive pin on {package}: its removal marker cannot name the packages that require it "
+            f"({appliers.PINNERS_NOT_VERIFIED}); check them before removing the pin"]
 
 
 def _os_rows(plan: PlannedFix, state: RunState):

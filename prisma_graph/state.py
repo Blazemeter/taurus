@@ -144,6 +144,14 @@ class Evidence(BaseModel):
     window: bool = False
 
 
+class Pinner(BaseModel):
+    """A package in a `bzt -install-tools` tree that requires the flagged npm package: its own
+    version and the range it declares (from today's resolved lockfile)."""
+    package: str
+    version: str
+    spec: str
+
+
 class Classification(BaseModel):
     bucket: Bucket
     category: str                      # "0", "1", "2", "3", "none" (no released patch) or "?"
@@ -157,6 +165,9 @@ class Classification(BaseModel):
     # OS rows the gate found installed with an exact apt pin: {binary: the Dockerfile step that pins it}.
     # The fix is raising that pin (Recipe.OS_PIN_BUMP), never an --only-upgrade entry.
     pins: Dict[str, str] = Field(default_factory=dict)
+    # npm tool rows: every package in the tool's resolved tree that requires this package (the
+    # scan's Path does not name them all); an override's removal marker names each of them
+    pinners: List[Pinner] = Field(default_factory=list)
     fixed: bool = False      # Y: a change made this run, verified gone in the branch scan (phase 6)
     # the branch rebuild installed the fix, yet the scanner still flags the row (its data lags the
     # distro's): not cleared by a rebuild, a Prisma suppression candidate. Label is NOT_LANDED.

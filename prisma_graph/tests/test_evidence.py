@@ -132,6 +132,25 @@ def test_tool_rebuild_resolving_the_vulnerable_version_needs_a_fix():
     assert run.calls[0][1]["overrides"]["qs"] == "^6.16.0"          # the Dockerfile's overrides were applied
 
 
+def test_the_tool_check_records_every_package_that_requires_the_flagged_one():
+    """Build #20: semver flagged under newman and postman-collection-transformer; postman-collection
+    pins it too but sits at no flagged path (deduped). The pinners come from today's resolved tree."""
+    run = FakeRun({("newman",): {
+        "": {"dependencies": {"newman": "^6.2.3"}},
+        "node_modules/newman": {"version": "6.2.3", "dependencies": {"semver": "7.6.3", "postman-collection": "4.4.0"}},
+        "node_modules/postman-collection": {"version": "4.4.0", "dependencies": {"semver": "7.5.4"}},
+        "node_modules/postman-collection-transformer": {"version": "4.1.8", "dependencies": {"semver": "7.5.4"}},
+        "node_modules/semver": {"version": "7.6.3"},
+        "node_modules/postman-collection/node_modules/semver": {"version": "7.5.4"},
+        "node_modules/qs": {"version": "6.16.0"}}})
+    out = npm_python_evidence(state(finding("/root/.bzt/newman/node_modules/semver", "fixed in 7.8.6", "semver",
+                                            "7.6.3")), make_deps(http=newman_world(), run=run))["findings"][0]
+    assert ev(out).verdict == "needs-fix"
+    assert [(p.package, p.version, p.spec) for p in out.classification.pinners] == [
+        ("newman", "6.2.3", "7.6.3"), ("postman-collection", "4.4.0", "7.5.4"),
+        ("postman-collection-transformer", "4.1.8", "7.5.4")]
+
+
 def test_tool_rebuild_resolving_a_fix_published_after_build_start_is_rebuild_clearable():
     run = FakeRun({("newman",): {"node_modules/csv-parse": {"version": "7.0.3"}}})
     out = npm_python_evidence(state(finding(CSV_PARSE, "fixed in 7.0.2", "csv-parse", "4.16.3")),

@@ -208,6 +208,22 @@ def simulate_tool_dir(run, packages: List[str], overrides: Optional[dict], timeo
         return json.loads(lock.read_text()).get("packages", {})
 
 
+def pinners(lock: dict, name: str) -> List[Tuple[str, str, str]]:
+    """Every package in a resolved lockfile that requires `name`: (package, its version, the range
+    it declares), from each entry's own dependencies - not from the flagged paths, which miss a
+    parent npm deduped (vulnerability_history.md: enumerate every pinner)."""
+    out = set()
+    for key, entry in lock.items():
+        if not key:
+            continue                    # the simulation's own root manifest
+        declared = {**(entry.get("peerDependencies") or {}), **(entry.get("optionalDependencies") or {}),
+                    **(entry.get("dependencies") or {})}
+        if name in declared:
+            out.add((entry.get("name") or npm_name_from_path(key) or key, entry.get("version") or "?",
+                     str(declared[name])))
+    return sorted(out)
+
+
 def tool_dir_of(path: str, tool_dirs: Dict[str, List[str]]) -> Optional[str]:
     for d in sorted(tool_dirs, key=len, reverse=True):
         if path.startswith(d.rstrip("/") + "/node_modules/"):

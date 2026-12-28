@@ -152,6 +152,14 @@ The `overrides` `package.json` pre-seeded into `/root/.bzt/newman/` and
 installs Newman / Mocha. JSON has no comments: put the `# remove when …` marker on the
 Dockerfile `RUN` that writes it.
 
+### An override's removal condition names every package that pins it, not the flagged paths
+Before writing `# remove "<pkg>" when ...`, list every package in the tool's resolved tree
+that requires `<pkg>`, at the version the tree installs (not `dist-tags.latest`). The scan's
+`Path` misses a parent npm deduped: `semver` was flagged under `newman` and
+`postman-collection-transformer`, but `postman-collection` pins it too (newman 6.2.3 -> 7.6.3,
+postman-collection 4.4.0 -> 7.5.4, postman-collection-transformer 4.1.8 -> 7.5.4). The
+override goes only when all of them declare a range that admits the fixed version.
+
 ### The Newman overrides are guarded on an exact Newman version
 The block applies only when the current Newman equals the guarded version (today `6.2.3`).
 When Newman releases a new version the guard goes false, the build logs

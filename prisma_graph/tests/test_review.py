@@ -347,3 +347,60 @@ def test_in_the_real_order_the_uncommitted_fix_survives_the_tests_cleanup(repo):
         state = state.model_copy(update=step(state, deps))
     assert "urllib3==2.9.0" in git(state.worktree, "show", "HEAD:requirements.txt")
     assert git(state.worktree, "status", "--porcelain").strip() == ""
+
+
+# ---------------------------------------------------------------- removal markers (code check, SKILL.md step 7)
+
+def unmarked_commit(repo, llm):
+    """The urllib3 fix commit, amended with a new override, a new transitive pin and a new pip
+    constraint, none of them under a `# remove when` marker."""
+    state, deps = committed_fix(repo, llm)
+    wt = Path(state.worktree)
+    df = (wt / "Dockerfile").read_text()
+    (wt / "Dockerfile").write_text(df.replace('"jose": "^4.15.5",', '"jose": "^4.15.5",\\n    "semver": "^7.8.6",'))
+    (wt / "requirements.txt").write_text((wt / "requirements.txt").read_text() + "idna==3.15\n")
+    svc = (wt / "bzt/modules/services.py").read_text()
+    (wt / "bzt/modules/services.py").write_text(svc.replace("'setuptools': '79.0.1'",
+                                                            "'setuptools': '79.0.1',\n        'certifi': '2026.1.1'"))
+    git(wt, "commit", "-qa", "--amend", "--no-edit")
+    return state, deps
+
+
+def test_review_flags_a_new_temporary_fix_without_a_removal_marker(repo):
+    llm = FakeLLM({"review_fix": [AIMessage(content='{"verdict": "ready", "comments": []}')]})
+    state, deps = unmarked_commit(repo, llm)
+    out = review.review_fix(state, deps)
+    issues = sorted((c.file, c.issue) for c in out["review"])
+    assert issues == [("Dockerfile", 'new override "semver" for /root/.bzt/newman has no removal marker'),
+                      ("bzt/modules/services.py", "new pip_constraints pin certifi has no removal marker"),
+                      ("requirements.txt", "new pin idna has no removal marker")]
+    assert all(c.severity == "important" for c in out["review"]) and out["review_verdict"] == "with-fixes"
+
+
+def test_a_missing_marker_is_a_caveat_when_the_reviewer_fails(repo):
+    state, deps = unmarked_commit(repo, FakeLLM({"review_fix": RuntimeError("down")}))
+    out = review.review_fix(state, deps)
+    assert out["review_note"].startswith("no automated review ran")
+    assert sum("has no `# remove when` marker" in c for c in out["caveats"]) == 3
+
+
+def test_temporary_fixes_the_appliers_wrote_carry_their_markers(tmp_path):
+    """npm_override / requirements_pin / pip_constraint output passes the code check; an unpinned
+    --only-upgrade entry is never flagged."""
+    from prisma_graph.fixes import appliers
+    from prisma_graph.tests.test_appliers import SEMVER_PINNERS
+    files = ("Dockerfile", "requirements.txt", "bzt/modules/services.py")
+    for rel in files:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(REPO_FILES[rel])
+    appliers.npm_override(tmp_path, "/root/.bzt/newman", "semver", "7.8.6", "6.2.3", SEMVER_PINNERS, ["CVE-1"])
+    appliers.npm_override(tmp_path, "/root/.bzt/selenium-taurus/mocha", "glob", "14.0.6", cves=["CVE-2"])
+    appliers.requirements_pin(tmp_path, "idna", "3.15", ["CVE-3"])
+    appliers.pip_constraint(tmp_path, "certifi", "2026.1.1", ["CVE-4"])
+    appliers.os_only_upgrade(tmp_path, ["libfoo1"], "foo", ["CVE-5"], "1.2")
+    dirs = {"/root/.bzt/newman": ["newman"], "/root/.bzt/selenium-taurus/mocha": ["mocha"]}
+    new = {rel: (tmp_path / rel).read_text() for rel in files}
+    assert review.missing_markers(dict(REPO_FILES), new, dirs) == []
+    # a new RUN that installs a gem with no marker above it is flagged
+    new["Dockerfile"] += "\nRUN gem install json -v 2.19.9\n"
+    assert [w for _, _, w in review.missing_markers(dict(REPO_FILES), new, dirs)] == ["new temporary RUN step"]
