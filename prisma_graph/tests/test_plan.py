@@ -29,6 +29,26 @@ def test_defer_with_a_lesson_label():
     assert "urwid 4 deleted" in f.classification.note
 
 
+def test_a_deferral_the_lessons_call_a_suppression_candidate_reaches_the_manual_list():
+    """vulnerability_history.md: csv-parse 4.16.3 is a version-match false positive, a suppression candidate."""
+    from prisma_graph.nodes.report import manual_items
+    csv = row("/root/.bzt/newman/node_modules/csv-parse", "csv-parse", "4.16.3", "fixed in 7.0.2")
+    csv.classification.pending = []
+    faker = row("/root/.bzt/newman/node_modules/@faker-js/faker", "@faker-js/faker", "5.5.3", "fixed in 6.6.6",
+                cve="CVE-2026-2")
+    faker.classification.pending = []
+    llm = FakeLLM({"plan_fixes": {"decisions": [
+        {"group": "g1", "action": "defer", "label": "major-jump", "reason": "4 -> 7 breaks Newman's -d CSV data"},
+        {"group": "g2", "action": "defer", "label": "major-jump", "reason": "exact pin by postman-collection"}]}})
+    out, _ = run(llm, csv, faker)
+    csv_c, faker_c = (f.classification for f in out["findings"])
+    assert csv_c.label is Label.MAJOR_JUMP and "suppression candidate (lessons_learned.md: `csv-parse`" in csv_c.note
+    assert csv_c.note.rsplit("plan: ", 1)[-1] == "4 -> 7 breaks Newman's -d CSV data"      # the reason stays last
+    assert "suppression candidate" not in faker_c.note
+    text = "\n".join(manual_items(out["findings"]))
+    assert "csv-parse 4.16.3" in text and "faker" not in text
+
+
 def test_apply_is_recorded_as_a_planned_fix():
     llm = FakeLLM({"plan_fixes": {"decisions": [{"group": "g1", "action": "apply", "recipe": "requirements-pin",
                                                  "target_version": "2.7.0", "reason": "patch bump of an == pin"}]}})
@@ -259,3 +279,73 @@ def test_a_cve_whose_evidence_differs_carries_its_own():
     llm = FakeLLM({"plan_fixes": {"decisions": []}})
     run(llm, a, b)
     assert "only this CVE's resolution" in llm.calls[0][1][1][1]
+
+
+# ---------------------------------------------------------------- build #20: one plan entry per edit
+
+def _ready(f):
+    return f.model_copy(update={"classification": f.classification.model_copy(update={"pending": []})})
+
+
+def _apply_all(n, recipe, target):
+    return FakeLLM({"plan_fixes": {"decisions": [{"group": f"g{i + 1}", "action": "apply", "recipe": recipe,
+                                                 "target_version": target, "reason": "r"} for i in range(n)]}})
+
+
+def test_one_os_source_at_two_versions_is_one_plan_entry_covering_both():
+    dpkg = "/var/lib/dpkg/status"
+    a = _ready(row(dpkg, "shadow", "1:4.13+dfsg1-4ubuntu3.2", "fixed in 1:4.13+dfsg1-4ubuntu3.4", "CVE-A"))
+    b = _ready(row(dpkg, "shadow", "1:4.13+dfsg1-4ubuntu3.3", "fixed in 1:4.13+dfsg1-4ubuntu3.4", "CVE-B"))
+    out, _ = run(_apply_all(2, "os-only-upgrade", "1:4.13+dfsg1-4ubuntu3.4"), a, b)
+    [p] = out["fix_plan"]
+    assert p.cves == ["CVE-A", "CVE-B"] and len(p.keys) == 2
+    assert [(x.version, x.cves) for x in p.parts()] == [("1:4.13+dfsg1-4ubuntu3.2", ["CVE-A"]),
+                                                       ("1:4.13+dfsg1-4ubuntu3.3", ["CVE-B"])]
+    applies = [l for l in out["log"] if l.startswith("plan_fixes: apply")]
+    assert applies == ["plan_fixes: apply os-only-upgrade shadow -> 1:4.13+dfsg1-4ubuntu3.4 (CVE-A, CVE-B; "
+                       "one edit for 2 copies)"]
+
+
+def test_different_targets_or_tool_dirs_stay_separate_entries():
+    from prisma_graph.nodes.plan import merge_same_edits
+    from prisma_graph.state import FixType, PlannedFix
+    newman = "/root/.bzt/newman/node_modules/semver"
+    mocha = "/root/.bzt/selenium-taurus/mocha/node_modules/semver"
+
+    def p(path, target, version="7.6.3"):
+        return PlannedFix(group=f"npm|semver|{version}|{path}", fix_type=FixType.NPM_OVERRIDE_NEWMAN, package="semver",
+                          version=version, path=path, cves=["CVE-1"], recipe=Recipe.NPM_OVERRIDE,
+                          target_version=target, reason="r")
+    dirs = make_deps().config.evidence.npm_tool_dirs
+    assert len(merge_same_edits([p(newman, "7.8.6"), p(mocha, "7.8.6")], dirs)) == 2
+    assert len(merge_same_edits([p(newman, "7.8.6"), p(newman, "7.8.7", "7.5.4")], dirs)) == 2
+    [one] = merge_same_edits([p(newman, "7.8.6"), p(newman.replace("semver", "postman-collection/node_modules/semver"),
+                                                    "7.8.6", "7.5.4")], dirs)
+    assert len(one.keys) == 2 and one.cves == ["CVE-1"]
+
+
+def _pinned(f, pins=None):
+    c = f.classification
+    pins = {"libheif1": "RUN apt-get install -y libheif1=1.17.6-1ubuntu4.6"} if pins is None else pins
+    return f.model_copy(update={"classification": c.model_copy(update={
+        "pending": [], "binaries": sorted(pins), "pins": pins})})
+
+
+def test_an_exactly_pinned_os_row_is_fixed_by_raising_the_pin_only():
+    dpkg = "/var/lib/dpkg/status"
+    f = _pinned(row(dpkg, "libheif", "1.17.6-1ubuntu4.6", "fixed in 1.17.6-1ubuntu4.7"))
+    out, _ = run(_apply_all(1, "os-pin-bump", "1.17.6-1ubuntu4.7"), f)
+    [p] = out["fix_plan"]
+    assert (p.recipe, p.target_version) == (Recipe.OS_PIN_BUMP, "1.17.6-1ubuntu4.7")
+    out, _ = run(_apply_all(1, "os-only-upgrade", "1.17.6-1ubuntu4.7"), f)
+    assert out["fix_plan"] == [] and "exact pin: raise the pin" in out["findings"][0].classification.note
+    # the pin moves only to the version the OS gate confirmed in a noble pocket
+    out, _ = run(_apply_all(1, "os-pin-bump", "1.17.6-1ubuntu4.9"), f)
+    assert out["fix_plan"] == [] and "not the highest version the OS gate confirmed" in \
+        out["findings"][0].classification.note
+
+
+def test_a_pin_bump_needs_a_pin_the_os_gate_recorded():
+    f = _ready(row("/var/lib/dpkg/status", "libheif", "1.17.6-1ubuntu4.6", "fixed in 1.17.6-1ubuntu4.7"))
+    out, _ = run(_apply_all(1, "os-pin-bump", "1.17.6-1ubuntu4.7"), f)
+    assert out["fix_plan"] == [] and "recorded no exact pin" in out["findings"][0].classification.note

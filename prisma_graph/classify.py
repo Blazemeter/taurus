@@ -15,6 +15,7 @@ import re
 from collections import Counter
 from typing import Iterable, List, Optional, Tuple
 
+from prisma_graph.outcomes import cve_outcome
 from prisma_graph.state import (Bucket, Classification, Counts, Finding, FixType, Label, Pending, Recipe)
 
 
@@ -66,7 +67,7 @@ RECIPES_FOR = {
     FixType.NPM_OVERRIDE_NEWMAN: {Recipe.NPM_OVERRIDE},
     FixType.NPM_OVERRIDE_MOCHA: {Recipe.NPM_OVERRIDE},
     FixType.NPM_DIRECT: {Recipe.NPM_DIRECT_BUMP},
-    FixType.OS_PACKAGE: {Recipe.OS_ONLY_UPGRADE},
+    FixType.OS_PACKAGE: {Recipe.OS_ONLY_UPGRADE, Recipe.OS_PIN_BUMP},   # a pin only where the gate saw one
     FixType.DOTNET_SDK: {Recipe.DOTNET_SDK_BUMP},
     FixType.RUBY_GEM: {Recipe.RUBY_VERSION_BUMP, Recipe.RUBY_GEM_INSTALL},
     FixType.JARTOOL: {Recipe.JARTOOL_BUMP},
@@ -115,6 +116,11 @@ def _fix_type(path: str, package_type: Optional[str] = None) -> Optional[FixType
     if path == "":
         return FixType.OS_PACKAGE if package_type in (None, "package") else None
     if path == "/var/lib/dpkg/status" or path.startswith(("/usr/lib/", "/lib/")):
+        return FixType.OS_PACKAGE
+    # SKILL.md "OS packages": a system package's path is also anywhere else in /usr/ or /bin/
+    # (/usr/bin/, /usr/share/, ...). /usr/local/ is not apt's; a jar or Go binary there is not a package.
+    if path.startswith(("/usr/", "/bin/")) and not path.startswith("/usr/local/") \
+            and package_type in (None, "package"):
         return FixType.OS_PACKAGE
     return None
 
@@ -217,10 +223,17 @@ def count(pairs: Iterable[Tuple[Finding, Classification]]) -> Counts:
             seen |= ids
     pending = Counter(p.value for _, c in pairs for p in c.pending)
     sev = Counter(f.severity for f, _ in pairs)
-    r = {f.cve_id for f, c in pairs if c.bucket is Bucket.FIXABLE and c.label is Label.REBUILD_CLEARABLE}
-    # Y: a CVE counts as fixed only when EVERY fixable copy of it was fixed this run
-    x_rows = [(f.cve_id, c.fixed) for f, c in pairs if c.bucket is Bucket.FIXABLE]
-    y = {cve for cve, _ in x_rows if all(done for other, done in x_rows if other == cve)}
+    # Y and R per distinct CVE, by the rule the report, Slack and the PR read (outcomes.cve_outcome):
+    # fixed only when EVERY fixable copy was fixed this run; rebuild-clearable only when every copy
+    # still open is (SKILL.md: R is what a rebuild actually clears - a copy left open keeps the CVE)
+    by_cve: dict = {}
+    for f, c in pairs:
+        if c.bucket is Bucket.FIXABLE:
+            by_cve.setdefault(f.cve_id, []).append(f if f.classification is c else
+                                                   f.model_copy(update={"classification": c}))
+    outcome = {cve: cve_outcome(rows) for cve, rows in by_cve.items()}
+    y = {cve for cve, key in outcome.items() if key == "fixed"}
+    r = {cve for cve, key in outcome.items() if key == "rebuild"}
     return Counts(
         fixable=len(x), fixed=len(y), rebuild_clearable=len(r), not_actionable=len(seen), unclassified=len(unclassified),
         z_breakdown=breakdown, pending=dict(pending), raw_total=len(pairs),

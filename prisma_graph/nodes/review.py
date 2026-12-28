@@ -17,14 +17,18 @@
 """
 from __future__ import annotations
 
+import ast
+import difflib
 import json
 import re
 from pathlib import Path
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Set
 
 from pydantic import BaseModel, field_validator
 
 from prisma_graph.deps import Deps
+from prisma_graph.evidence.npm import tool_dir_overrides
+from prisma_graph.evidence.pypi_osv import normalize_pypi
 from prisma_graph.fixes import gitops
 from prisma_graph.fixes.edit_agent import AgentTools, ReadOnlyTools, read_only_tools, run_edit_agent, run_tool_loop
 from prisma_graph.guard import Action
@@ -32,6 +36,8 @@ from prisma_graph.llm import _json_from_text, structured
 from prisma_graph.nodes import fixing
 from prisma_graph.nodes.evidence import _err
 from prisma_graph.nodes.plan import LESSONS
+from prisma_graph.nodes.prune import MARKER, MARKER_LINES
+from prisma_graph.nodes.verify import dockerfile_steps
 from prisma_graph.state import ReviewComment, RunState
 
 REVIEW_FOCUS = """Look for, at least:
@@ -137,6 +143,118 @@ LESSONS (lessons_learned.md):
 {lessons}"""
 
 
+# ---------------------------------------------------------------------------------- removal markers (code check)
+
+# a new Dockerfile RUN doing one of these is a temporary fix (SKILL.md step 7); an unpinned
+# --only-upgrade entry is deliberately not one (it is never pruned, so it carries no marker)
+TEMPORARY_RUN = re.compile(r"\bgem\s+install\b|\bpip3?\s+install\b|\bsed\s+-i\b|apt-get\s+install\b[^\n]*\S=\d")
+
+
+def _names(name: str) -> str:
+    return r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])"
+
+
+def _marked(lines: List[str], at: int, name: Optional[str], inline: bool = False) -> bool:
+    """A removal marker in the comment block directly above line `at` (or, `inline`, on it after
+    ` #`) that names `name` (any marker, when `name` is None)."""
+    i = at
+    while i > 0 and lines[i - 1].lstrip().startswith("#"):
+        i -= 1
+    block = lines[i:at] + ([lines[at][lines[at].index(" #") + 1:]] if inline and " #" in lines[at] else [])
+    heads = [j for j, l in enumerate(block) if MARKER.match(l)]
+    if name is None:
+        return bool(heads)
+    # the condition may continue on the next comment lines (prune._condition)
+    return any(re.search(_names(name), " ".join(block[j:j + MARKER_LINES])) for j in heads)
+
+
+def _new_keys(old: Optional[dict], new: Optional[dict]) -> List[str]:
+    return [k for k in (new or {}) if k not in (old or {})]
+
+
+def missing_markers(old: dict, new: dict, tool_dirs) -> List[tuple]:
+    """(file, line, what) for every temporary fix the commit adds without a `# remove ... when`
+    marker: a new npm override key, a new requirements.txt pin, a new pip_constraints key, a new
+    Dockerfile RUN that installs or patches something. `old` / `new`: {file: text} before and at
+    the commit."""
+    out = []
+    df_old, df_new = old.get("Dockerfile", ""), new.get("Dockerfile", "")
+    lines = df_new.splitlines()
+    for tool_dir in tool_dirs:
+        added = _new_keys(tool_dir_overrides(df_old, tool_dir)[0], tool_dir_overrides(df_new, tool_dir)[0])
+        if not added:
+            continue
+        write = next(i for i, l in enumerate(lines) if f"> {tool_dir}/package.json" in l)
+        run = next((i for i in range(write, -1, -1) if lines[i].startswith("RUN ")), write)
+        out += [("Dockerfile", run + 1, f'new override "{k}" for {tool_dir}') for k in added
+                if not _marked(lines, run, k)]
+    # whole instructions, not first lines: many RUNs share a first line (`RUN eval "$(... rbenv init -)" && \`).
+    # Old and new RUNs are aligned: an inserted RUN is new; an edited one (a .deps.json sed retarget, an
+    # exact pin version change) is flagged only when it gains temporary-fix work it did not have before
+    old_runs = [t for _, t in dockerfile_steps(df_old) if t.startswith("RUN ")]
+    new_runs = [(s, t) for s, t in dockerfile_steps(df_new) if t.startswith("RUN ")]
+    candidates = []
+    ops = difflib.SequenceMatcher(None, old_runs, [t for _, t in new_runs], autojunk=False).get_opcodes()
+    for tag, i1, i2, j1, j2 in ops:
+        had = {w for t in old_runs[i1:i2] for w in _temporary_work(t)}
+        candidates += [s for s, t in new_runs[j1:j2]
+                       if tag == "insert" or (tag == "replace" and _temporary_work(t) - had)]
+    for start in candidates:
+        i = start - 1
+        step, j = lines[i], i
+        while step.rstrip().endswith("\\") and j + 1 < len(lines):
+            j += 1
+            step += "\n" + lines[j]
+        if TEMPORARY_RUN.search(step) and not _marked(lines, i, None):
+            out.append(("Dockerfile", i + 1, "new temporary RUN step"))
+    req_old = {normalize_pypi(n) for n in map(_req_name, old.get("requirements.txt", "").splitlines()) if n}
+    req = new.get("requirements.txt", "").splitlines()
+    for i, l in enumerate(req):
+        name = _req_name(l)
+        if name and normalize_pypi(name) not in req_old and not _marked(req, i, name, inline=True):
+            out.append(("requirements.txt", i + 1, f"new pin {name}"))
+    svc = "bzt/modules/services.py"
+    if svc in new:
+        before = {normalize_pypi(k) for k in _constraints(old.get(svc, ""))}
+        src = new[svc].splitlines()
+        for name in [k for k in _constraints(new[svc]) if normalize_pypi(k) not in before]:
+            at = next((i for i, l in enumerate(src) if re.search(r"['\"]" + re.escape(name) + r"['\"]\s*:", l)), 0)
+            if not _marked(src, at, name):
+                out.append((svc, at + 1, f"new pip_constraints pin {name}"))
+    return out
+
+
+def _temporary_work(instruction: str) -> Set[str]:
+    """The temporary-fix commands (TEMPORARY_RUN) of a RUN, each up to the next `&&` / `;` / `|`, with
+    every number blanked: a changed version (a sed retarget, a pin bump) is the same work."""
+    return {re.sub(r"\d+", "0", re.split(r"&&|;|\|", instruction[m.start():], maxsplit=1)[0]).strip()
+            for m in TEMPORARY_RUN.finditer(instruction)}
+
+
+def _req_name(line: str) -> Optional[str]:
+    m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9_.\-]*)", line)
+    return m.group(1) if m else None
+
+
+def _constraints(services_py: str) -> dict:
+    """PipInstaller.pip_constraints with its keys as written (pypi_osv.pip_constraints normalizes them)."""
+    m = re.search(r"pip_constraints\s*=\s*(\{[^}]*\})", services_py)
+    return ast.literal_eval(m.group(1)) if m else {}
+
+
+def _marker_findings(deps: Deps, state: RunState) -> List[tuple]:
+    wt = Path(state.worktree)
+    changed = gitops.git(deps.run, wt, "show", "--name-only", "--format=", "HEAD").split()
+    files = [f for f in ("Dockerfile", "requirements.txt", "bzt/modules/services.py") if f in changed]
+    old = {f: gitops.git(deps.run, wt, "show", f"HEAD~1:{f}", check=False) for f in files}
+    new = {f: (wt / f).read_text() for f in files if (wt / f).exists()}
+    return missing_markers(old, new, deps.config.evidence.npm_tool_dirs)
+
+
+MARKER_WHY = ("SKILL.md step 7: every temporary fix carries a `# remove when <upstream condition>` marker, "
+              "so a later run can find and re-evaluate it")
+
+
 def _diff(deps: Deps, state: RunState) -> str:
     return gitops.git(deps.run, Path(state.worktree), "show", "--format=%B", "HEAD")
 
@@ -154,6 +272,13 @@ def review_fix(state: RunState, deps: Deps) -> dict:
     request = f"Plan:\n{json.dumps(plan, indent=1)}\n\nCommit:\n{_diff(deps, state)}"
     model_id = deps.config.model_for("review_fix").model
     try:
+        unmarked = _marker_findings(deps, state)
+    except Exception as exc:  # noqa: BLE001 - the check is a backstop; it must not stop the review
+        unmarked, marker_log = [], [f"review_fix: removal-marker check failed ({_err(exc)})"]
+    else:
+        marker_log = [f"review_fix: {len(unmarked)} new temporary fix(es) without a removal marker"
+                      + "".join(f"\n  {f}:{line} {what}" for f, line, what in unmarked)] if unmarked else []
+    try:
         tools = read_only_tools(ReadOnlyTools(Path(state.worktree), deps.run))
         text, turns = run_tool_loop(deps.llm("review_fix"), system, request, tools,
                                     deps.config.fixes.edit_agent_max_turns)
@@ -162,20 +287,29 @@ def review_fix(state: RunState, deps: Deps) -> dict:
         answer = ReviewAnswer.model_validate(_json_from_text(text))
     except Exception as exc:  # noqa: BLE001 - SKILL.md: a missing review must never block the run
         note = f"no automated review ran (reviewer {model_id} failed: {_err(exc)})"
-        return {"review_note": note, "caveats": [note], "log": [f"review_fix: {note}"]}
+        caveats = [note] + [f"{f}:{line}: {what} has no `# remove when` marker ({MARKER_WHY})"
+                            for f, line, what in unmarked]
+        return {"review_note": note, "caveats": caveats, "log": marker_log + [f"review_fix: {note}"]}
     # a minor comment with no concrete change is chatter (build #17: the verdict as a comment);
     # a critical or important one is kept even without a suggestion - triage keeps it and says so
     actionable = [c for c in answer.comments if c.suggestion.strip() or c.severity != "minor"]
     dropped = len(answer.comments) - len(actionable)
+    # the code check's findings join the reviewer's, whatever the reviewer said
+    actionable += [Comment(file=f, line=line, severity="important", issue=f"{what} has no removal marker",
+                           why=MARKER_WHY, suggestion="add a `# remove \"<package>\" when <every package that "
+                           "requires it declares a range admitting the fixed version>` comment directly above it")
+                   for f, line, what in unmarked]
     comments = [ReviewComment(id=f"r{i + 1}", **{**c.model_dump(), "file": _norm(c.file)})
                 for i, c in enumerate(actionable)]
     verdict = answer.verdict or ("with-fixes" if comments else "ready")
+    if unmarked and verdict == "ready":
+        verdict = "with-fixes"          # a missing marker is a change to make, not a note
     where = lambda c: f"{c.file}:{c.line}" if c.line else c.file
     return {"review": comments, "review_verdict": verdict, "review_summary": answer.summary.strip(),
             "review_lesson": answer.lesson.strip(),
             "review_note": f"reviewed by `review_fix` on {model_id} ({turns} turns): verdict {verdict}, "
                            f"{len(comments)} comment(s)" + (f", {dropped} minor without a change dropped" if dropped else ""),
-            "log": [f"review_fix: verdict {verdict}, {len(comments)} comment(s)"
+            "log": marker_log + [f"review_fix: verdict {verdict}, {len(comments)} comment(s)"
                     + (f", {dropped} minor dropped (no concrete change)" if dropped else "")
                     + (f"\n  summary: {answer.summary.strip()[:200]}" if answer.summary.strip() else "")
                     + (f"\n  possible lesson: {answer.lesson.strip()[:200]}" if answer.lesson.strip() else "")

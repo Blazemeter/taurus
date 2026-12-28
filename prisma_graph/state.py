@@ -136,6 +136,20 @@ class Evidence(BaseModel):
     verdict: str          # e.g. rebuild-clearable, upstream-not-bundled, needs-fix, fix-found, no-fix, inconclusive
     detail: str
     sources: List[str] = Field(default_factory=list)
+    # an inconclusive rebuild verdict because a lookup failed or a fact could not be determined:
+    # nothing was learned, so it never proves a rebuild clears the row (judge_rebuild refuses R on it)
+    missing: bool = False
+    # an inconclusive rebuild verdict because the fix was published inside the master build window
+    # (between build start and the image push): never rebuild-clearable (judge_rebuild refuses R on it)
+    window: bool = False
+
+
+class Pinner(BaseModel):
+    """A package in a `bzt -install-tools` tree that requires the flagged npm package: its own
+    version and the range it declares (from today's resolved lockfile)."""
+    package: str
+    version: str
+    spec: str
 
 
 class Classification(BaseModel):
@@ -148,6 +162,16 @@ class Classification(BaseModel):
     note: str = ""
     evidence: List[Evidence] = Field(default_factory=list)
     binaries: List[str] = Field(default_factory=list)   # OS rows: the binaries a fix must upgrade
+    # OS rows the gate found installed with an exact apt pin: {binary: the Dockerfile step that pins it}.
+    # The fix is raising that pin (Recipe.OS_PIN_BUMP), never an --only-upgrade entry.
+    pins: Dict[str, str] = Field(default_factory=dict)
+    # OS rows: the master build log's Dockerfile steps that installed the row's binaries (empty when a
+    # binary comes from ubuntu:24.04 or the step is unknown). settle_rebuild uses them to tell whether
+    # the branch build could have reused a cached layer for the row.
+    install_steps: List[str] = Field(default_factory=list)
+    # npm tool rows: every package in the tool's resolved tree that requires this package (the
+    # scan's Path does not name them all); an override's removal marker names each of them
+    pinners: List[Pinner] = Field(default_factory=list)
     fixed: bool = False      # Y: a change made this run, verified gone in the branch scan (phase 6)
     # the branch rebuild installed the fix, yet the scanner still flags the row (its data lags the
     # distro's): not cleared by a rebuild, a Prisma suppression candidate. Label is NOT_LANDED.
@@ -181,14 +205,25 @@ class Recipe(str, Enum):
     NPM_OVERRIDE = "npm-override"                  # Newman / Mocha overrides block in the Dockerfile
     NPM_DIRECT_BUMP = "npm-direct-bump"            # PACKAGE_NAME constant in bzt/modules/javascript.py
     OS_ONLY_UPGRADE = "os-only-upgrade"            # the unpinned --only-upgrade list
+    OS_PIN_BUMP = "os-pin-bump"                    # raise an exact apt pin `pkg=old` in the Dockerfile
     DOTNET_SDK_BUMP = "dotnet-sdk-bump"            # ARG DOTNET_SDK_VERSION / ASPNET_MIN / SHA512
     RUBY_VERSION_BUMP = "ruby-version-bump"        # ARG RUBY_VERSION
     RUBY_GEM_INSTALL = "ruby-gem-install"          # gem install -v + the runtime assertion
     JARTOOL_BUMP = "jartool-bump"                  # JarTool VERSION / REMOTE_PATH
 
 
+class Covered(BaseModel):
+    """One plan group (package copy) a merged PlannedFix covers."""
+    group: str
+    version: str
+    path: str
+    cves: List[str]
+
+
 class PlannedFix(BaseModel):
-    """One package-level fix the plan step decided to apply."""
+    """One edit the plan step decided to apply. Groups whose fixes are the same edit (same recipe,
+    package, target and location, e.g. one npm override for two copies) are merged into one entry:
+    `covers` then lists every group it covers, this entry's own first; empty for a single group."""
     group: str
     fix_type: FixType
     package: str
@@ -199,6 +234,18 @@ class PlannedFix(BaseModel):
     target_version: str
     reason: str
     lesson: Optional[str] = None
+    covers: List[Covered] = Field(default_factory=list)
+
+    @property
+    def keys(self) -> List[str]:
+        return [c.group for c in self.covers] or [self.group]
+
+    def parts(self) -> List["PlannedFix"]:
+        """One single-group view per covered group (itself when nothing was merged)."""
+        if not self.covers:
+            return [self]
+        return [self.model_copy(update={"group": c.group, "version": c.version, "path": c.path, "cves": c.cves,
+                                        "covers": []}) for c in self.covers]
 
 
 class AppliedFix(BaseModel):
@@ -211,6 +258,11 @@ class AppliedFix(BaseModel):
     outcome: Literal["applied", "failed"]
     files: List[str] = Field(default_factory=list)
     detail: str = ""
+    groups: List[str] = Field(default_factory=list)     # every plan group the edit covers (PlannedFix.keys)
+
+    @property
+    def keys(self) -> List[str]:
+        return self.groups or [self.group]
 
 
 class ReviewComment(BaseModel):
@@ -360,6 +412,9 @@ class RunState(BaseModel):
     branch_build: Optional[BranchBuild] = None
     branch_findings: List[Finding] = Field(default_factory=list)
     branch_inventory: Dict[str, List[str]] = Field(default_factory=dict)   # "name\x00version" -> paths
+    # the branch build console's Dockerfile steps: {instruction: "ran" | "cached" | "unknown"}
+    # (verify.build_steps); settle_rebuild takes the same version as proof only on a step that ran
+    branch_steps: Dict[str, str] = Field(default_factory=dict)
     ruby_check: str = ""        # the printed `Ruby CVE check OK: ...` line of the branch build, if any
     gate: Optional[GateResult] = None
     # earlier conclusions the branch scan disproved (a rebuild-clearable row the rebuild did not
@@ -372,6 +427,11 @@ class RunState(BaseModel):
 
     # reporting and delivery (later phases)
     counts: Optional[Counts] = None
+    # SKILL.md step 15's pre-PR re-check: a count it did not verify is labelled where it is published
+    recheck: Literal["not-run", "done", "failed"] = "not-run"
+    # rows the first pass called not actionable that the pre-PR re-check found fixable or
+    # rebuild-clearable, one line per package with what each pass saw: write_lesson weighs them
+    recheck_misclassified: List[str] = Field(default_factory=list)
     pr_kind: Optional[PrKind] = None
     pr_number: Optional[int] = None
     fix_branch: Optional[str] = None

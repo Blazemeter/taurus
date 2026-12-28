@@ -32,6 +32,7 @@ from prisma_graph.evidence import dpkg, versions
 from prisma_graph.evidence.npm import tool_dir_of
 from prisma_graph.evidence.pypi_osv import matching, osv_vulns
 from prisma_graph.evidence.ubuntu import FEED
+from prisma_graph.nodes.judge import _in_window
 from prisma_graph.scanparse import parse_json
 from prisma_graph.state import (AppliedFix, BranchBuild, Bucket, Evidence, Finding, FixType, FixVerdict, GateResult,
                                 Label, NewCve, Pending, PlannedFix, Recipe, RunState)
@@ -167,7 +168,8 @@ def branch_scan(state: RunState, deps: Deps) -> dict:
     # keep the evidence the gate needs, not the 3 MB console
     note = f"Ruby CVE check OK: {ruby[-1]}" if ruby else ""
     return {"branch_findings": [f.model_copy(update={"raw": {"packageType": f.raw.get("packageType")}}) for f in findings],
-            "branch_inventory": inventory, "caveats": caveats, "ruby_check": note,
+            "branch_inventory": inventory, "branch_steps": build_steps(console), "caveats": caveats,
+            "ruby_check": note,
             "log": [f"branch_scan: #{build.number} {len(distinct)} vulnerabilities (console total {total}), "
                     f"image {image_id}" + (f"; {note}" if note else "")]}
 
@@ -205,8 +207,8 @@ def _trees(fix: AppliedFix, plan: PlannedFix, deps: Deps) -> Tuple[str, ...]:
 
 
 def _check_fix(fix: AppliedFix, plan: PlannedFix, inventory: Dict[str, List[str]], ruby_line: str) -> FixVerdict:
-    base = dict(group=fix.group, recipe=fix.recipe, package=plan.package, old_version=plan.version,
-                target_version=fix.target_version, cves=fix.cves)
+    base = dict(group=plan.group, recipe=fix.recipe, package=plan.package, old_version=plan.version,
+                target_version=fix.target_version, cves=plan.cves)
     if fix.recipe is Recipe.RUBY_GEM_INSTALL:
         wanted = f"{plan.package}={fix.target_version}"
         if ruby_line and re.search(rf"(?:^|\s){re.escape(wanted)}(?:\s|$)", ruby_line):
@@ -236,9 +238,9 @@ def decision_gate(state: RunState, deps: Deps) -> dict:
     gate = GateResult(outcome="inconclusive")
     ruby_line = state.ruby_check
 
-    # check 1
-    gate.fixes = [_check_fix(fix, plans[fix.group], inventory, ruby_line.removeprefix("Ruby CVE check OK: "))
-                  for fix in landed]
+    # check 1, for every copy an edit covers (a merged plan: one verdict per covered group)
+    gate.fixes = [_check_fix(fix, part, inventory, ruby_line.removeprefix("Ruby CVE check OK: "))
+                  for fix in landed for part in plans[fix.group].parts()]
 
     # check 2: CVEs not flagged on that package at baseline, brought in by this run's edits
     base_cves = {(f.cve_id, f.package) for f in state.findings}
@@ -260,12 +262,14 @@ def decision_gate(state: RunState, deps: Deps) -> dict:
         elif tree:
             cause, verdict = f"in the tree {tree[0]} that {tree[1].recipe.value} re-resolves", "gate-failing"
         elif newly:
-            cause, verdict = "newly installed outside every edited tree: rebuild re-resolution", "moved"
+            # SKILL.md step 15: a new package fails unless a cause other than this run's edit is named
+            cause, verdict = "newly installed (not in the baseline inventory); no other cause named", "gate-failing"
         else:
-            cause, verdict = "moved without an edit (rebuild re-resolution)", "moved"
+            cause, verdict = "moved without an edit, outside every edited tree (rebuild re-resolution)", "moved"
         if verdict == "gate-failing":
             base_versions = [k.split("\x00")[1] for k in base_inv if k.split("\x00")[0] == f.package]
-            if _baseline_also_affected(f, base_versions, deps):
+            # drift needs a baseline version the advisory also covers; a new package has none
+            if base_versions and _baseline_also_affected(f, base_versions, deps):
                 verdict, cause = "drift", cause + "; the advisory shows the baseline version was affected too"
         gate.new_cves.append(NewCve(cve=f.cve_id, package=f.package, version=f.version, paths=paths[:5],
                                     cause=cause, verdict=verdict))
@@ -285,7 +289,12 @@ def decision_gate(state: RunState, deps: Deps) -> dict:
         gate.reason = "; ".join(parts)
         update = {"stop_reason": f"decision gate failed: {gate.reason}"}
     elif gate.of("landed"):
-        gate.outcome, gate.reason = "passed", f"{len(gate.of('landed'))} fix(es) verified gone; no new CVE from the edits"
+        # one edit can cover several copies (one verdict each): count edits and distinct CVEs, not verdicts
+        done = {v.group for v in gate.of("landed")}
+        edits = sum(1 for fix in landed if done & set(plans[fix.group].keys))
+        cves = len({cve for v in gate.of("landed") for cve in v.cves})
+        gate.outcome = "passed"
+        gate.reason = f"{edits} edit(s) verified, old version gone for {cves} CVE(s); no new CVE from the edits"
         update = {}
     elif gate.of("runtime-patched"):
         gate.outcome = "runtime-patch-only"
@@ -335,21 +344,104 @@ def _at_or_past_fix(f: Finding, installed: str, fixed: List[str]) -> Optional[bo
     return any(r >= 0 for r in results)      # several fixed versions are fixes on different release lines
 
 
+def dockerfile_steps(dockerfile: str) -> List[Tuple[int, str]]:
+    """(1-based start line, text) of every Dockerfile instruction, as Docker reads it: continuation
+    lines joined, comment and blank lines dropped, whitespace collapsed."""
+    out, start, parts = [], None, []
+    for n, line in enumerate(dockerfile.splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if start is None:
+            start, parts = n, []
+        more = s.endswith("\\")
+        parts.append(s[:-1] if more else s)
+        if not more:
+            out.append((start, " ".join(" ".join(parts).split())))
+            start = None
+    if start is not None:
+        out.append((start, " ".join(" ".join(parts).split())))
+    return out
+
+
+# the branch build console's Dockerfile steps and whether each ran or came from the layer cache:
+# BuildKit `#N [stage a/b] RUN ...` then `#N CACHED` (or `#N DONE 1.2s` when it ran); the classic
+# builder `Step k/n : RUN ...` then ` ---> Using cache` (or ` ---> Running in <id>`)
+BK_STEP = re.compile(r"(?:^|\s)#(\d+) \[[^\]]*?\d+/\d+\] (\S.*)$")
+BK_STATUS = re.compile(r"(?:^|\s)#(\d+) (CACHED|DONE|ERROR|CANCELED)\b")
+CLASSIC_STEP = re.compile(r"Step \d+/\d+ : (\S.*)$")
+# a variable BuildKit may print expanded (it substitutes known ARG / ENV values in a RUN's name)
+VAR = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_]\w*")
+
+
+def build_steps(console: str) -> Dict[str, str]:
+    """{instruction text (whitespace collapsed): "ran" | "cached" | "unknown"} for every Dockerfile
+    step the console shows. A text seen more than once is "ran" only when every occurrence ran."""
+    seen: Dict[str, Set[str]] = {}
+    vertex: Dict[str, str] = {}          # BuildKit step id -> its instruction (ids restart per build)
+    classic = None
+    for line in console.splitlines():
+        m = BK_STEP.search(line)
+        if m:
+            vertex[m.group(1)] = text = " ".join(m.group(2).split())
+            seen.setdefault(text, set())
+            continue
+        m = BK_STATUS.search(line)
+        if m and m.group(1) in vertex:
+            seen[vertex[m.group(1)]].add({"CACHED": "cached", "DONE": "ran"}.get(m.group(2), "unknown"))
+            continue
+        m = CLASSIC_STEP.search(line)
+        if m:
+            classic = " ".join(m.group(1).split())
+            seen.setdefault(classic, set())
+        elif classic and "---> Using cache" in line:
+            seen[classic].add("cached")
+            classic = None
+        elif classic and "---> Running in " in line:
+            seen[classic].add("ran")
+            classic = None
+    return {t: "ran" if s == {"ran"} else "cached" if "cached" in s else "unknown" for t, s in seen.items()}
+
+
+def ran_in_branch(c, steps: Dict[str, str]) -> bool:
+    """Did the branch build run (not take from its layer cache) every master-log step that installs
+    the row? taurus-branch-builder keeps its cache across builds and the graph re-applies the same
+    unmerged fix run after run, so a step after the edit can be a cache hit of an earlier identical
+    branch build. Unknown steps, a step the console does not show or an unreadable console: no."""
+    if not steps or not c.install_steps:
+        return False
+    for step in c.install_steps:
+        parts = VAR.split(" ".join(step.split()))
+        pattern = re.compile(".*?".join(re.escape(p) for p in parts), re.DOTALL)
+        found = [s for t, s in steps.items() if pattern.fullmatch(t)]
+        if not found or any(s != "ran" for s in found):
+            return False
+    return True
+
+
 def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
                    ) -> Tuple[List[Finding], List[str], List[str]]:
     """The branch build IS a rebuild, so its scan settles every row left to the rebuild (SKILL.md
     step 15: R is only what a rebuild actually clears):
     - gone from the branch scan: rebuild-clearable. An inconclusive row is promoted only when the
-      gate passed and this run did not edit that package (else its edit, not the rebuild, cleared it);
+      gate passed and this run did not edit that package (else its edit, not the rebuild, cleared it),
+      and never when its fix was published inside the master build window (inconclusive, never R);
     - flagged at a version at or past the fix: the rebuild installed the fix but the scanner still
       flags it: not-landed, a suppression candidate (scanner_lag), never R;
-    - flagged at the same version, below the fix, or with an unknown fix version: not-landed, it
-      needs a code change (or a human to check).
+    - flagged at the same version: inconclusive when the row's install step may come from a cached
+      layer (taurus-branch-builder reuses cached layers while master builds --no-cache, so the old
+      version is not proof either way, and never a disproved conclusion): unless the branch build
+      console shows that every step installing the row ran, not CACHED (`state.branch_steps`).
+      A step that ran, and an exact apt pin that forces that version on master too: there the
+      same version is proof, not-landed;
+    - flagged below the fix, or with an unknown fix version: not-landed, it needs a code change
+      (or a human to check).
     Returns (findings, log lines, disproved): one line per package whose rebuild conclusion the scan
-    disproved (it was rebuild-clearable or inconclusive and did not clear) - write_lesson's input."""
+    disproved (it was rebuild-clearable or inconclusive and did not clear at a new version) -
+    write_lesson's input."""
     build = state.branch_build.number if state.branch_build else None
-    edited = {(a.package, p.path) for a in state.applied if a.outcome == "applied"
-              for p in state.fix_plan if p.group == a.group}
+    edited = {(a.package, part.path) for a in state.applied if a.outcome == "applied"
+              for p in state.fix_plan if p.group == a.group for part in p.parts()}
     out, moved, disproved = [], {}, {}
 
     def relabel(f, c, why, label, **extra):
@@ -368,14 +460,23 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
             b = _branch_row(state, f)
             where = f"branch build #{build}"
             if b is None:
-                if c.label is Label.INCONCLUSIVE and gate.outcome == "passed" and (f.package, f.path) not in edited:
+                if (c.label is Label.INCONCLUSIVE and gate.outcome == "passed" and (f.package, f.path) not in edited
+                        and not _in_window(c)):
                     text = f"{where} rebuilt the image and the scan no longer flags it"
                     c = relabel(f, c, "now rebuild-clearable", Label.REBUILD_CLEARABLE, text=text, evidence=[
                         *c.evidence, Evidence(kind=Pending.R_GATE, verdict="rebuild-clearable", detail=text)])
+            elif b.version == f.version and not c.pins and not ran_in_branch(c, state.branch_steps):
+                # taurus-branch-builder reuses cached layers, master builds --no-cache: the same old version
+                # on the branch proves neither way (vulnerability_history.md), so no lesson is drawn from it
+                text = (f"{where} still installed {b.version}, but the branch build may have reused cached "
+                        "layers (master builds --no-cache): not proof either way")
+                c = relabel(f, c, "same version on the branch, maybe cached layers", Label.INCONCLUSIVE, text=text,
+                            evidence=[*c.evidence, Evidence(kind=Pending.R_GATE, verdict="inconclusive", detail=text)])
             elif b.version == f.version:
-                c = relabel(f, c, "rebuild kept the old version", Label.NOT_LANDED,
-                            text=f"{where} rebuilt the image and still installed {b.version}: the rebuild does not "
-                                 "bring the fix in, it needs a code change")
+                why = ("an exact apt pin installs that version on master too" if c.pins else
+                       "the branch build ran its install step, not a cached layer")
+                c = relabel(f, c, "same version on a rebuilt step", Label.NOT_LANDED,
+                            text=f"{where} still installed {b.version}: {why}; a rebuild does not clear it")
             else:
                 fixed = c.fixed_versions or classify.fixed_versions(b.fix_status)
                 past = _at_or_past_fix(f, b.version, fixed)
@@ -450,8 +551,8 @@ def _mark(state: RunState, gate: GateResult) -> List[Finding]:
 
 
 def _relabel(state: RunState, label: Label, why: str) -> List[Finding]:
-    plans = {p.group: set(p.cves) for p in state.fix_plan}
-    landed = {a.group for a in state.applied if a.outcome == "applied"}
+    plans = {part.group: set(part.cves) for p in state.fix_plan for part in p.parts()}
+    landed = {k for a in state.applied if a.outcome == "applied" for k in a.keys}
     out = []
     for f in state.findings:
         c = f.classification

@@ -34,3 +34,13 @@ def run_graph(deps, stop_after=None, **initial):
     app.invoke(RunState(**initial), thread)
     snapshot = app.get_state(thread)
     return RunState(**snapshot.values), snapshot.next
+
+
+def judged_as(findings, verdict, build=None):
+    """judge_rebuild on `findings` with a model that answers `verdict` (no lesson) for every package
+    group: (the findings, the log)."""
+    from prisma_graph.nodes import judge
+    ans = {"judgments": [{"group": f"g{i + 1}", "verdict": verdict, "reason": "the model says so"}
+                         for i in range(len(findings))]}
+    out, log, _ = judge.judge(findings, make_deps(llm=FakeLLM({"judge_rebuild": ans})), build)
+    return out, log

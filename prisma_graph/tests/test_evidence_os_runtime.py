@@ -11,7 +11,7 @@ from prisma_graph.nodes.evidence_runtime import dotnet_servicing, nodejs_upstrea
 from prisma_graph.nodes.evidence_ubuntu import os_r_gate, ubuntu_feed_recheck
 from prisma_graph.state import Bucket, Finding, FixType, Label, MasterBuild, Pending, RunState
 from prisma_graph.tests.fakes import FakeHttp, FakeResponse
-from prisma_graph.tests.helpers import make_deps
+from prisma_graph.tests.helpers import judged_as, make_deps
 
 BUILD = MasterBuild(number=14948, started_at="2026-12-03T12:30:36Z", finished_at="2026-12-03T12:58:47Z")
 LP = "https://api.launchpad.net/1.0/ubuntu"
@@ -199,7 +199,10 @@ def test_os_gate_fix_published_inside_the_build_window_is_inconclusive():
     http = os_world(["libheif1"], ["2026-08-19T12:20:00Z"])
     f = os_r_gate(RunState(findings=[gate_row()], master_build=LIBHEIF_BUILD),
                   make_deps(http=http, run=DockerRun()))["findings"][0]
-    assert ev(f).verdict == "inconclusive" and "inside the build window" in ev(f).detail
+    assert ev(f).verdict == "inconclusive" and "inside the build window" in ev(f).detail and not ev(f).missing
+    assert ev(f).window
+    judged, log = judged_as([f], "rebuild-clearable", LIBHEIF_BUILD)
+    assert judged[0].classification.label is Label.INCONCLUSIVE and "build window" in " ".join(log)
 
 
 def test_launchpad_queries_encode_plus_signs():
@@ -254,7 +257,9 @@ def test_os_gate_with_only_esm_fixes_is_inconclusive():
 def test_os_gate_covered_but_published_before_build_start_is_inconclusive_never_a_pin():
     http = os_world(["libheif1"], ["2026-11-01T00:00:00Z"])
     f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), make_deps(http=http, run=DockerRun()))["findings"][0]
-    assert ev(f).verdict == "inconclusive" and "add no entry" in ev(f).detail
+    assert ev(f).verdict == "inconclusive" and "add no entry" in ev(f).detail and not ev(f).missing
+    judged, log = judged_as([f], "needs-fix", BUILD)       # covered + ambiguous: add nothing, never a pin
+    assert judged[0].classification.label is Label.INCONCLUSIVE and "without a lesson" in " ".join(log)
 
 
 def test_os_gate_base_image_package_still_at_the_flagged_version_needs_an_upgrade_entry():
@@ -262,6 +267,7 @@ def test_os_gate_base_image_package_still_at_the_flagged_version_needs_an_upgrad
     run = DockerRun(base={"libheif-plugin": "1.17.6-1ubuntu4.6"})
     f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), make_deps(http=http, run=run))["findings"][0]
     assert ev(f).verdict == "needs-fix" and "--only-upgrade" in ev(f).detail
+    assert f.classification.binaries == ["libheif-plugin"] and not f.classification.pins
 
 
 def test_os_gate_strict_dependency_drag_counts_as_covered():
@@ -273,11 +279,11 @@ def test_os_gate_strict_dependency_drag_counts_as_covered():
 
 def test_os_gate_without_master_build_or_with_an_incomplete_log_is_inconclusive():
     f = os_r_gate(RunState(findings=[gate_row()]), make_deps(http=FakeHttp()))["findings"][0]
-    assert ev(f).verdict == "inconclusive"
+    assert ev(f).verdict == "inconclusive" and ev(f).missing
     http = os_world(["libheif1"])
     http.on("GET", r"/job/taurus-community-master/14948/consoleText$", FakeResponse(text="Step 1/72 : FROM x\n"))
     f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), make_deps(http=http))["findings"][0]
-    assert "incomplete" in ev(f).detail
+    assert "incomplete" in ev(f).detail and ev(f).missing
 
 
 def test_os_gate_source_outside_the_ubuntu_archive_is_inconclusive():
@@ -285,7 +291,61 @@ def test_os_gate_source_outside_the_ubuntu_archive_is_inconclusive():
     http.on("GET", r"getPublishedSources", FakeResponse(body={"entries": []}))
     http.on("GET", r"/job/taurus-community-master/14948/consoleText$", FakeResponse(text=LOG))
     f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), make_deps(http=http))["findings"][0]
-    assert "not a noble source" in ev(f).detail
+    assert "not a noble source" in ev(f).detail and ev(f).missing
+
+
+def test_os_gate_launchpad_without_a_publication_is_missing_evidence_never_r():
+    # SKILL.md: `entries: []` is INCONCLUSIVE; the model may not call it rebuild-clearable
+    http = os_world(["libheif1"], [])
+    f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD),
+                  make_deps(http=http, run=DockerRun()))["findings"][0]
+    assert "Launchpad has no publication" in ev(f).detail and ev(f).missing
+    judged, log = judged_as([f], "rebuild-clearable", BUILD)
+    assert judged[0].classification.label is Label.INCONCLUSIVE and "missing evidence" in " ".join(log)
+
+
+PIN_STEP = "RUN apt-get update && apt-get install -y --no-install-recommends libheif1=1.17.6-1ubuntu4.6 ca-certificates"
+PIN_LOG = f"""Step 1/72 : FROM ubuntu:24.04
+Step 30/72 : {PIN_STEP}
+Setting up libheif1:amd64 (1.17.6-1ubuntu4.6) ...
+Step 72/72 : CMD ["bzt"]
+"""
+
+
+def pinned_world(pockets=("Updates",)):
+    http = os_world(["libheif1"])
+    http.on("GET", r"/job/taurus-community-master/14948/consoleText$", FakeResponse(text=PIN_LOG))
+    http.on("GET", re.escape(f"{LP}/+archive/primary?ws.op=getPublishedBinaries&binary_name=libheif1"),
+            FakeResponse(body={"entries": [{"pocket": p, "date_published": "2026-11-01T00:00:00Z",
+                                            "distro_arch_series_link": f"{LP}/noble/amd64"} for p in pockets]}))
+    return http
+
+
+def test_os_gate_exact_pin_records_the_pinned_binaries_and_their_step():
+    # slice2 #41: the pinned branch returned needs-fix without binaries, so no applier could act on it
+    f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD),
+                  make_deps(http=pinned_world(), run=DockerRun()))["findings"][0]
+    c = f.classification
+    assert ev(f).verdict == "needs-fix" and c.label is None
+    assert c.binaries == ["libheif1"] and c.pins == {"libheif1": PIN_STEP}
+    assert "exact pin" in ev(f).detail and "raise the pin to 1.17.6-1ubuntu4.7" in ev(f).detail
+
+
+def test_os_gate_exact_pin_whose_fix_is_not_in_a_noble_pocket_is_inconclusive():
+    f = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD),
+                  make_deps(http=pinned_world(pockets=("Proposed",)), run=DockerRun()))["findings"][0]
+    assert ev(f).verdict == "inconclusive" and "no noble pocket publishes libheif1" in ev(f).detail
+    assert f.classification.label is Label.INCONCLUSIVE and not f.classification.pins
+
+
+def test_os_gate_rebuild_clearable_rows_record_their_binaries():
+    # a judge that turns the row into needs-fix leaves the applier names to upgrade
+    http = os_world(["libheif1"], ["2026-08-19T12:36:56Z"])
+    f = os_r_gate(RunState(findings=[gate_row()], master_build=LIBHEIF_BUILD),
+                  make_deps(http=http, run=DockerRun()))["findings"][0]
+    assert ev(f).verdict == "rebuild-clearable" and f.classification.binaries == ["libheif1"]
+    # and the master build log's step that installed them (settle_rebuild: could a cached layer hold it?)
+    assert len(f.classification.install_steps) == 1 and f.classification.install_steps[0].startswith("RUN ")
 
 
 # ---------------------------------------------------------------- Node.js (NodeSource)
@@ -320,6 +380,15 @@ def test_node_same_major_fix_released_after_build_start_is_rebuild_clearable():
     assert ev(f).verdict == "rebuild-clearable" and f.classification.bucket is Bucket.FIXABLE
 
 
+def test_node_fix_released_inside_the_build_window_is_flagged_window_never_r():
+    http = node_world({"cve": ["CVE-2026-48930"], "vulnerable": "22.x", "patched": "^22.24.0"})
+    build = MasterBuild(number=1, started_at="2026-12-04T23:00:00Z", finished_at="2026-12-05T01:00:00Z")
+    f = nodejs_upstream(RunState(findings=[node_row()], master_build=build), make_deps(http=http))["findings"][0]
+    assert ev(f).verdict == "inconclusive" and ev(f).window and not ev(f).missing
+    judged, _ = judged_as([f], "rebuild-clearable", build)
+    assert judged[0].classification.label is Label.INCONCLUSIVE
+
+
 def test_node_fix_only_in_a_later_major_is_manual():
     http = node_world({"cve": ["CVE-2026-48930"], "vulnerable": "22.x || 24.x", "patched": "^24.17.0"})
     f = nodejs_upstream(RunState(findings=[node_row()]), make_deps(http=http))["findings"][0]
@@ -329,7 +398,15 @@ def test_node_fix_only_in_a_later_major_is_manual():
 def test_node_cve_missing_from_the_index_is_inconclusive():
     http = node_world({"cve": ["CVE-OTHER"], "vulnerable": "22.x", "patched": "^22.24.0"})
     f = nodejs_upstream(RunState(findings=[node_row()]), make_deps(http=http))["findings"][0]
-    assert ev(f).verdict == "inconclusive"
+    assert ev(f).verdict == "inconclusive" and ev(f).missing
+
+
+def test_node_date_test_that_cannot_run_is_missing_evidence_never_r():
+    http = node_world({"cve": ["CVE-2026-48930"], "vulnerable": "22.x", "patched": "^22.24.0"})
+    f = nodejs_upstream(RunState(findings=[node_row()]), make_deps(http=http))["findings"][0]
+    assert "date test cannot run" in ev(f).detail and ev(f).missing
+    judged, _ = judged_as([f], "rebuild-clearable")
+    assert judged[0].classification.label is Label.INCONCLUSIVE
 
 
 # ---------------------------------------------------------------- .NET SDK

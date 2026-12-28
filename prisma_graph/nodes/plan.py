@@ -18,11 +18,13 @@ from pydantic import BaseModel
 
 from prisma_graph.classify import DEFER_LABELS, RECIPES_FOR
 from prisma_graph.deps import Deps
-from prisma_graph.evidence.npm import tool_dir_of, tool_dir_overrides
+from prisma_graph.evidence import dpkg
+from prisma_graph.evidence.npm import npm_name_from_path, tool_dir_of, tool_dir_overrides
+from prisma_graph.evidence.pypi_osv import normalize_pypi
 from prisma_graph.evidence.versions import compare, fixing_version, major, parse
 from prisma_graph.llm import structured
 from prisma_graph.nodes.evidence import _err
-from prisma_graph.state import Bucket, Finding, FixType, Label, PlannedFix, Recipe, RunState
+from prisma_graph.state import Bucket, Covered, Finding, FixType, Label, PlannedFix, Recipe, RunState
 
 LESSONS = Path(__file__).resolve().parents[1] / "lessons_learned.md"
 NODE = "plan_fixes"
@@ -149,9 +151,27 @@ def _describe(gid: str, rows: List[Finding], deps: Deps) -> dict:
             entry["evidence"] = own
         cves.append(entry)
     return {"group": gid, "package": f.package, "installed": f.version, "path": f.path, "fix_type": c.fix_type.value,
-            "allowed_recipes": sorted(r.value for r in RECIPES_FOR.get(c.fix_type, set())),
+            "allowed_recipes": sorted(r.value for r in allowed_recipes(rows)),
             "cves": cves, "severity": max((r.severity for r in rows), key=_sev),
             "evidence": evidence, "note": c.note, "repo": _repo_context(deps, c.fix_type, f.package, f.path)}
+
+
+def allowed_recipes(rows: List[Finding]) -> set:
+    """RECIPES_FOR, narrowed for OS rows: a binary the OS gate found installed with an exact pin is
+    fixed by raising that pin (an --only-upgrade entry next to it is overridden or contradicts it);
+    without a recorded pin there is no pin to raise."""
+    allowed = set(RECIPES_FOR.get(rows[0].classification.fix_type, set()))
+    if any(r.classification.pins for r in rows):
+        return allowed & {Recipe.OS_PIN_BUMP}
+    return allowed - {Recipe.OS_PIN_BUMP}
+
+
+def pin_versions(rows: List[Finding]) -> List[str]:
+    """The fixed version the OS gate confirmed in a noble pocket for each pinned row (its first
+    non-ESM fixed version, the one the gate checked)."""
+    out = {next((v for v in r.classification.fixed_versions if not dpkg.is_esm(v)), None)
+           for r in rows if r.classification.pins}
+    return sorted(v for v in out if v)
 
 
 def _sev(s: str) -> int:
@@ -230,10 +250,20 @@ def validate(decision: Optional[Decision], rows: List[Finding], facts: Optional[
     if recipe not in RECIPES_FOR.get(c.fix_type, set()):
         return ("inconclusive", Label.INCONCLUSIVE, None,
                 f"plan step proposed recipe {decision.recipe!r}, which does not fit {c.fix_type.value}")
+    if recipe not in allowed_recipes(rows):
+        why = ("the OS gate found it installed with an exact pin: raise the pin" if recipe is Recipe.OS_ONLY_UPGRADE
+               else "the OS gate recorded no exact pin for it")
+        return "inconclusive", Label.INCONCLUSIVE, None, f"plan step proposed recipe {recipe.value}, but {why}"
     target = (decision.target_version or "").strip()
     if not target:
         return "inconclusive", Label.INCONCLUSIVE, None, "plan step gave no target version"
     per_cve = _cve_rows(rows)
+    if recipe is Recipe.OS_PIN_BUMP:
+        confirmed = pin_versions(rows)
+        if target not in confirmed or any(dpkg.compare(target, v) < 0 for v in confirmed):
+            return ("inconclusive", Label.INCONCLUSIVE, None,
+                    f"plan step's pin target {target} is not the highest version the OS gate confirmed in a noble "
+                    f"pocket ({', '.join(confirmed) or 'none'})")
     if (recipe is Recipe.RUBY_GEM_INSTALL and facts.gem_installs.get(f.package) == target
             and any(r.classification.fixed_versions for r in per_cve.values())
             and all(fixing_version(target, r.classification.fixed_versions)
@@ -253,6 +283,38 @@ def validate(decision: Optional[Decision], rows: List[Finding], facts: Optional[
                          cves=sorted({r.cve_id for r in rows}), recipe=recipe, target_version=target,
                          reason=decision.reason, lesson=decision.lesson)
     return "apply", None, planned, decision.reason
+
+
+def edit_target(recipe: Recipe, package: str, path: str, tool_dirs: Dict[str, List[str]]) -> Tuple[str, str, str]:
+    """(recipe, what is edited, where): two plans with the same target and the same edit_target
+    make the same edit (one override for two copies of a package, one --only-upgrade entry for
+    one source at two versions, one pin for two copies)."""
+    if recipe is Recipe.NPM_OVERRIDE:
+        return recipe.value, npm_name_from_path(path) or package, tool_dir_of(path, tool_dirs) or path
+    if recipe is Recipe.SETUPTOOLS_PIN:
+        return recipe.value, "setuptools", ""
+    if recipe in (Recipe.REQUIREMENTS_PIN, Recipe.PIP_CONSTRAINT):
+        return recipe.value, normalize_pypi(package), ""
+    if recipe is Recipe.JARTOOL_BUMP:
+        return recipe.value, package, path
+    return recipe.value, package, ""
+
+
+def merge_same_edits(plan: List[PlannedFix], tool_dirs: Dict[str, List[str]]) -> List[PlannedFix]:
+    """One entry per edit: plans that make the same edit (same edit_target and target version)
+    become one entry carrying the union of their CVEs and every group it covers, so each
+    covered row gets the edit's outcome and the decision gate checks every copy."""
+    merged: Dict[Tuple[str, str, str, str], PlannedFix] = {}
+    for p in plan:
+        key = (*edit_target(p.recipe, p.package, p.path, tool_dirs), p.target_version)
+        first = merged.get(key)
+        if first is None:
+            merged[key] = p
+            continue
+        covers = first.covers or [Covered(group=first.group, version=first.version, path=first.path, cves=first.cves)]
+        covers = covers + [Covered(group=p.group, version=p.version, path=p.path, cves=p.cves)]
+        merged[key] = first.model_copy(update={"covers": covers, "cves": sorted(set(first.cves) | set(p.cves))})
+    return list(merged.values())
 
 
 def norm_title(title: str) -> str:
@@ -276,6 +338,36 @@ def lesson_titles(lessons: str) -> Dict[str, str]:
             if m:
                 out.setdefault(norm_title(m.group(1)), m.group(1).strip().rstrip("."))
     return out
+
+
+def _bullets(lessons: str) -> Dict[str, Tuple[str, str]]:
+    """{normalized title: (title, text)} for every bold-led bullet entry, its text up to the next
+    bullet, heading or blank line."""
+    out, current = {}, None
+    for line in lessons.splitlines():
+        m = BULLET_TITLE.match(line)
+        if m:
+            current = norm_title(m.group(1))
+            out.setdefault(current, (m.group(1).strip().rstrip("."), line))
+        elif current and line.strip() and not line.startswith("#") and line.startswith(" "):
+            title, text = out[current]
+            out[current] = (title, f"{text} {line.strip()}")
+        else:
+            current = None
+    return out
+
+
+def suppression_lesson(lessons: str, package: str, cited: Optional[str]) -> Optional[str]:
+    """The title of the standing-deferral entry for this package (the one the plan step cited, or
+    the one whose title starts with the package name) when it calls the finding a Prisma
+    suppression candidate (e.g. csv-parse, a version-match false positive), else None."""
+    entries = _bullets(lessons)
+    keys = [norm_title(cited)] if cited else []
+    keys += [k for k in entries if k.startswith(norm_title(package) + " ")]
+    for key in keys:
+        if key in entries and "suppression candidate" in " ".join(entries[key][1].split()).lower():
+            return entries[key][0]
+    return None
 
 
 def _conflicts(ids: Dict[str, str], groups: Dict[str, List[Finding]], by_group: Dict[str, Decision],
@@ -338,12 +430,20 @@ def plan_fixes(state: RunState, deps: Deps) -> dict:
             verdict, label, planned, note = verdicts[_group_key(f)]
             text = (f"planned: {planned.recipe.value} -> {planned.target_version}; {note}" if planned
                     else f"plan: {note}")
+            if verdict == "defer":
+                # a deferral the lessons also call a suppression candidate: the report's manual list names it
+                d = by_group.get(next(g for g, k in ids.items() if k == _group_key(f)))
+                title = suppression_lesson(lessons, f.package, d.lesson if d else None)
+                if title:
+                    text = f"suppression candidate (lessons_learned.md: {title}); {text}"
             f = f.model_copy(update={"classification": f.classification.model_copy(update={
                 "label": label, "note": "; ".join(x for x in (f.classification.note, text) if x)})})
         out.append(f)
+    plan = merge_same_edits(plan, deps.config.evidence.npm_tool_dirs)
     log = [f"plan_fixes: {len(ids)} packages - " + ", ".join(f"{k} {v}" for k, v in sorted(tally.items()))]
     for p in plan:
-        log.append(f"plan_fixes: apply {p.recipe.value} {p.package} -> {p.target_version} ({', '.join(p.cves)})")
+        copies = f"; one edit for {len(p.covers)} copies" if p.covers else ""
+        log.append(f"plan_fixes: apply {p.recipe.value} {p.package} -> {p.target_version} ({', '.join(p.cves)}{copies})")
     for line in conflicts:
         log.append(f"plan_fixes: the evidence contradicts a lesson - {line}")
     log += dropped

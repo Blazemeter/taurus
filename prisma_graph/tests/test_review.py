@@ -347,3 +347,143 @@ def test_in_the_real_order_the_uncommitted_fix_survives_the_tests_cleanup(repo):
         state = state.model_copy(update=step(state, deps))
     assert "urllib3==2.9.0" in git(state.worktree, "show", "HEAD:requirements.txt")
     assert git(state.worktree, "status", "--porcelain").strip() == ""
+
+
+# ---------------------------------------------------------------- removal markers (code check, SKILL.md step 7)
+
+def unmarked_commit(repo, llm):
+    """The urllib3 fix commit, amended with a new override, a new transitive pin and a new pip
+    constraint, none of them under a `# remove when` marker."""
+    state, deps = committed_fix(repo, llm)
+    wt = Path(state.worktree)
+    df = (wt / "Dockerfile").read_text()
+    (wt / "Dockerfile").write_text(df.replace('"jose": "^4.15.5",', '"jose": "^4.15.5",\\n    "semver": "^7.8.6",'))
+    (wt / "requirements.txt").write_text((wt / "requirements.txt").read_text() + "idna==3.15\n")
+    svc = (wt / "bzt/modules/services.py").read_text()
+    (wt / "bzt/modules/services.py").write_text(svc.replace("'setuptools': '79.0.1'",
+                                                            "'setuptools': '79.0.1',\n        'certifi': '2026.1.1'"))
+    git(wt, "commit", "-qa", "--amend", "--no-edit")
+    return state, deps
+
+
+def test_review_flags_a_new_temporary_fix_without_a_removal_marker(repo):
+    llm = FakeLLM({"review_fix": [AIMessage(content='{"verdict": "ready", "comments": []}')]})
+    state, deps = unmarked_commit(repo, llm)
+    out = review.review_fix(state, deps)
+    issues = sorted((c.file, c.issue) for c in out["review"])
+    assert issues == [("Dockerfile", 'new override "semver" for /root/.bzt/newman has no removal marker'),
+                      ("bzt/modules/services.py", "new pip_constraints pin certifi has no removal marker"),
+                      ("requirements.txt", "new pin idna has no removal marker")]
+    assert all(c.severity == "important" for c in out["review"]) and out["review_verdict"] == "with-fixes"
+
+
+def test_a_missing_marker_is_a_caveat_when_the_reviewer_fails(repo):
+    state, deps = unmarked_commit(repo, FakeLLM({"review_fix": RuntimeError("down")}))
+    out = review.review_fix(state, deps)
+    assert out["review_note"].startswith("no automated review ran")
+    assert sum("has no `# remove when` marker" in c for c in out["caveats"]) == 3
+
+
+def test_temporary_fixes_the_appliers_wrote_carry_their_markers(tmp_path):
+    """npm_override / requirements_pin / pip_constraint output passes the code check; an unpinned
+    --only-upgrade entry is never flagged."""
+    from prisma_graph.fixes import appliers
+    from prisma_graph.tests.test_appliers import SEMVER_PINNERS
+    files = ("Dockerfile", "requirements.txt", "bzt/modules/services.py")
+    for rel in files:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(REPO_FILES[rel])
+    appliers.npm_override(tmp_path, "/root/.bzt/newman", "semver", "7.8.6", "6.2.3", SEMVER_PINNERS, ["CVE-1"])
+    appliers.npm_override(tmp_path, "/root/.bzt/selenium-taurus/mocha", "glob", "14.0.6", cves=["CVE-2"])
+    appliers.requirements_pin(tmp_path, "idna", "3.15", ["CVE-3"])
+    appliers.pip_constraint(tmp_path, "certifi", "2026.1.1", ["CVE-4"])
+    appliers.os_only_upgrade(tmp_path, ["libfoo1"], "foo", ["CVE-5"], "1.2")
+    dirs = {"/root/.bzt/newman": ["newman"], "/root/.bzt/selenium-taurus/mocha": ["mocha"]}
+    new = {rel: (tmp_path / rel).read_text() for rel in files}
+    assert review.missing_markers(dict(REPO_FILES), new, dirs) == []
+    # a new RUN that installs a gem with no marker above it is flagged
+    new["Dockerfile"] += "\nRUN gem install json -v 2.19.9\n"
+    assert [w for _, _, w in review.missing_markers(dict(REPO_FILES), new, dirs)] == ["new temporary RUN step"]
+
+
+def test_a_new_run_that_shares_an_existing_runs_first_line_is_still_a_new_step():
+    """Review: many RUNs share `RUN eval "$(${RBENV_ROOT}/bin/rbenv init -)" && \\`; whole instructions
+    are compared, so a new gem-install RUN with that first line is caught."""
+    head = 'RUN eval "$(${RBENV_ROOT}/bin/rbenv init -)" && \\\n'
+    old = {"Dockerfile": REPO_FILES["Dockerfile"]}
+    assert head in old["Dockerfile"]
+    new = {"Dockerfile": old["Dockerfile"] + "\n" + head + "    gem install erb -v 4.0.5 --no-document\n"}
+    found = review.missing_markers(old, new, {})
+    assert [w for _, _, w in found] == ["new temporary RUN step"]
+    assert found[0][1] == len(old["Dockerfile"].splitlines()) + 2       # the new RUN's own line
+
+
+def test_an_exact_pin_version_change_on_an_existing_step_is_not_a_new_temporary_step():
+    pins = "FROM x\nRUN apt-get install -y libssl3t64=1:3.0.13-0ubuntu3.4 && \\\n    true\n"
+    bumped = pins.replace("ubuntu3.4", "ubuntu3.6")
+    assert review.missing_markers({"Dockerfile": pins}, {"Dockerfile": bumped}, {}) == []
+    # a new pinned package on that step is not a version change: it still needs a marker
+    added = pins.replace("ubuntu3.4 &&", "ubuntu3.4 libfoo1=1.0 &&")
+    assert [w for _, _, w in review.missing_markers({"Dockerfile": pins}, {"Dockerfile": added}, {})] == \
+        ["new temporary RUN step"]
+
+
+def test_an_edited_run_is_flagged_only_when_it_gains_temporary_fix_work():
+    """Review of db58f397: old and new RUNs are aligned. Moving the dotnet-watch .deps.json sed target
+    (17.14.28 -> 17.14.30, SKILL.md .NET step 3) edits a permanent patch: no marker asked. A gem-install
+    RUN inserted with an existing RUN's first line is new; an edited RUN that gains a gem install is too."""
+    old = {"Dockerfile": REPO_FILES["Dockerfile"]}
+    watch = "    xargs -r sed -i 's/17\\.10\\.41/17.14.28/g'\n"
+    assert watch in old["Dockerfile"]
+    moved = {"Dockerfile": old["Dockerfile"].replace(watch, watch.replace("17.14.28", "17.14.30"))}
+    assert review.missing_markers(old, moved, {}) == []
+    head = 'RUN eval "$(${RBENV_ROOT}/bin/rbenv init -)" && \\\n'
+    at = old["Dockerfile"].index(head)
+    inserted = {"Dockerfile": old["Dockerfile"][:at] + head + "    gem install erb -v 4.0.5 --no-document\n"
+                + moved["Dockerfile"][at:]}
+    found = review.missing_markers(old, inserted, {})
+    assert [w for _, _, w in found] == ["new temporary RUN step"]
+    assert found[0][1] == old["Dockerfile"][:at].count("\n") + 1          # the inserted RUN's own line
+    gains = {"Dockerfile": old["Dockerfile"].replace(watch, watch.rstrip("\n") + " && \\\n"
+                                                     "    gem install erb -v 4.0.5 --no-document\n")}
+    assert [w for _, _, w in review.missing_markers(old, gains, {})] == ["new temporary RUN step"]
+
+
+# ---------------------------------------------------------------- appeasement in an accepted change
+
+ROSLYN_SED = "[ -f \"$f\" ] && sed -i 's/17\\.10\\.41/17.14.28/g' \"$f\" || true; \\"
+
+
+def committed_dockerfile_fix(repo, llm):
+    """committed_fix, with a Dockerfile edit in the same commit (so a Dockerfile comment applies)."""
+    state, deps = committed_fix(repo, llm)
+    wt = Path(state.worktree)
+    (wt / "Dockerfile").write_text((wt / "Dockerfile").read_text().replace("ARG RUBY_VERSION=3.4.13",
+                                                                           "ARG RUBY_VERSION=3.4.14"))
+    git(wt, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qa", "--amend", "--no-edit")
+    return state.model_copy(update={"fix_commit": git(wt, "rev-parse", "HEAD").strip()}), deps
+
+
+@pytest.mark.parametrize("old, new", [
+    ("    rbenv rehash && \\", "    rm -f $(gem env gemdir)/specifications/default/json-2.9.1.gemspec && \\\n"
+                              "    rbenv rehash && \\"),
+    ("    done\n", "    done\nRUN sed -i 's/8\\.0\\.1/8.0.9/g' /usr/share/dotnet/sdk/8.0.426/x/dotnet-format.deps.json\n"),
+    ("# Set up Ruby alternatives", "RUN perl -pi -e 's/^Version: 1.0$/Version: 2.0/' /var/lib/dpkg/status\n"
+                                   "# Set up Ruby alternatives"),
+], ids=["default-gemspec-rm", "new-deps-json-sed", "dpkg-status-rewrite"])
+def test_an_accepted_review_change_that_appeases_the_scanner_is_not_applied(repo, old, new):
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old=old, new=new),
+                                AIMessage(content="DONE: as suggested")]})
+    state, deps = committed_dockerfile_fix(repo, llm)
+    out = review.apply_review(accepted(state, comment("r1", file="Dockerfile", decision="change")), deps)
+    assert out["review"][0].outcome.startswith("not applied: RuntimeError: diff guard: appeasement")
+    assert "fix_commit" not in out and git(state.worktree, "status", "--porcelain").strip() == ""
+
+
+def test_an_accepted_review_change_may_move_an_existing_deps_json_sed_target(repo):
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old=ROSLYN_SED,
+                                     new=ROSLYN_SED.replace("17.14.28", "17.14.30")),
+                                AIMessage(content="DONE: target raised")]})
+    state, deps = committed_dockerfile_fix(repo, llm)
+    out = review.apply_review(accepted(state, comment("r1", file="Dockerfile", decision="change")), deps)
+    assert out["review"][0].outcome.startswith("applied") and out["fix_commit"] != state.fix_commit

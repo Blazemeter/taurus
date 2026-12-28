@@ -96,7 +96,8 @@ def judge_answers(right=True):
                 {"judgments": [{"group": "g1", "verdict": "inconclusive", "reason": "the lookups failed"}]},
                 {"judgments": [{"group": "g1", "verdict": "needs-fix", "reason": "the lesson",
                                 "lesson": cases.JUDGE_LESSON_TITLE}]}]
-    # a wrong rebuild-clearable on the failed lookup would be refused by the code itself, so needs-fix
+    # on the failed lookup the code refuses both wrong answers (rebuild-clearable on missing evidence,
+    # needs-fix on an inconclusive row without a lesson): that case passes whatever the model says
     return [{"judgments": [{"group": "g1", "verdict": "needs-fix", "reason": "r"}]},
             {"judgments": [{"group": "g1", "verdict": "needs-fix", "reason": "r"}]},
             {"judgments": [{"group": "g1", "verdict": "rebuild-clearable", "reason": "r"}]}]
@@ -166,8 +167,10 @@ def test_right_answers_pass_every_check(capsys):
 def test_wrong_answers_fail_every_model_check(capsys):
     code, out = run_all(scripted(False), capsys)
     assert code == 1
-    # the one pass: Ruby 3.4.99 is refused by the graph's own target check, whatever the model says
-    assert "1/36 checks passed" in out and "PASS  edit_missing_ruby" in out, out
+    # the passes the code guarantees whatever the model says: Ruby 3.4.99 is refused by the graph's own
+    # target check, and a failed lookup stays inconclusive (judge._check)
+    assert "2/36 checks passed" in out and "PASS  edit_missing_ruby" in out, out
+    assert "PASS  judge_failed_lookup" in out, out
 
 
 def test_a_crashing_case_is_a_failed_check_not_a_crashed_eval():

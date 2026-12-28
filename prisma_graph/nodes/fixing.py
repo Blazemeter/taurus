@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -20,8 +21,8 @@ from prisma_graph.evidence.runtimes import DOTNET_RELEASES, dotnet_sdk_version, 
 from prisma_graph.fixes import appliers, gitops, targets
 from prisma_graph.fixes.edit_agent import AgentTools, run_edit_agent
 from prisma_graph.nodes.evidence import _err
-from prisma_graph.nodes.plan import LESSONS
-from prisma_graph.state import AppliedFix, Label, PlannedFix, Recipe, RunState
+from prisma_graph.nodes.plan import LESSONS, edit_target, pin_versions
+from prisma_graph.state import AppliedFix, Label, Pending, PlannedFix, Recipe, RunState
 
 AGENT_RECIPES = {Recipe.DOTNET_SDK_BUMP, Recipe.RUBY_VERSION_BUMP, Recipe.RUBY_GEM_INSTALL, Recipe.JARTOOL_BUMP}
 
@@ -57,28 +58,44 @@ def apply_fixes(state: RunState, deps: Deps) -> dict:
     wt = Path(state.worktree)
     applied: List[AppliedFix] = []
     log, caveats = [], []
+    tool_dirs = deps.config.evidence.npm_tool_dirs
+    done = {}           # edit_target -> the AppliedFix of this run that made that edit
     for plan in sorted(state.fix_plan, key=lambda p: _severity(p, state)):
         before = set(gitops.changed_files(deps.run, wt))
         allowed = appliers.FILE_FOR[plan.recipe]
         snapshot = {f: (wt / f).read_bytes() for f in sorted(before | {allowed}) if (wt / f).exists()}
         package = "setuptools" if plan.recipe is Recipe.SETUPTOOLS_PIN else plan.package
+        target = edit_target(plan.recipe, plan.package, plan.path, tool_dirs)
+        fix = dict(group=plan.group, recipe=plan.recipe, package=package, target_version=plan.target_version,
+                   cves=plan.cves, groups=plan.keys)
         try:
             files, detail, extra = _apply_one(plan, state, deps, wt)
             violations = gitops.guard_diff(deps.run, wt, [allowed] + sorted(before), deps.config.fixes.diff_budget_lines)
             if violations:
                 raise appliers.ApplyError("diff guard: " + "; ".join(violations))
-            applied.append(AppliedFix(group=plan.group, recipe=plan.recipe, package=package,
-                                      target_version=plan.target_version, cves=plan.cves, outcome="applied",
-                                      files=files, detail=detail))
+            applied.append(AppliedFix(**fix, outcome="applied", files=files, detail=detail))
+            done.setdefault(target, applied[-1])
             log.append(f"apply_fixes: {package} -> {plan.target_version}: {detail}")
             caveats += extra
+        except appliers.AlreadySet as exc:
+            _restore(deps, wt, snapshot, before)
+            earlier = done.get(target)
+            # on master before this run, or an earlier fix with the same edit_target that did not add this
+            # plan's binaries / key / value: not applied (its old version stays)
+            refusal = exc if earlier is None else _set_on_master(plan, state, deps, wt)
+            if refusal:
+                applied.append(AppliedFix(**fix, outcome="failed", detail=_err(refusal)))
+                log.append(f"apply_fixes: {package} NOT applied - {_err(refusal)}")
+                continue
+            # an earlier fix of this run already made this edit: the same edit, so applied
+            detail = f"the same edit as an earlier fix of this run ({earlier.detail})"
+            applied.append(AppliedFix(**fix, outcome="applied", files=earlier.files, detail=detail))
+            log.append(f"apply_fixes: {package} -> {plan.target_version}: {detail}")
         except Exception as exc:  # noqa: BLE001 - one fix failing must not sink the others
             _restore(deps, wt, snapshot, before)
-            applied.append(AppliedFix(group=plan.group, recipe=plan.recipe, package=package,
-                                      target_version=plan.target_version, cves=plan.cves, outcome="failed",
-                                      detail=_err(exc)))
+            applied.append(AppliedFix(**fix, outcome="failed", detail=_err(exc)))
             log.append(f"apply_fixes: {package} NOT applied - {_err(exc)}")
-    findings = _mark(state, {a.group: a for a in applied if a.outcome == "failed"}, Label.INCONCLUSIVE,
+    findings = _mark(state, _by_key(a for a in applied if a.outcome == "failed"), Label.INCONCLUSIVE,
                      "fix could not be applied: ")
     update = {"applied": applied, "findings": findings, "log": log, "caveats": caveats}
     if not any(a.outcome == "applied" for a in applied):
@@ -87,6 +104,11 @@ def apply_fixes(state: RunState, deps: Deps) -> dict:
         update.update({"worktree": None, "fix_branch": None})
         log.append(f"apply_fixes: nothing applied; removed the empty branch {state.fix_branch}")
     return update
+
+
+def _by_key(fixes) -> dict:
+    """{plan group: AppliedFix} for every group each fix covers."""
+    return {k: a for a in fixes for k in a.keys}
 
 
 def _restore(deps: Deps, wt: Path, snapshot: dict, before: set) -> None:
@@ -102,13 +124,35 @@ def _restore(deps: Deps, wt: Path, snapshot: dict, before: set) -> None:
             (wt / rel).unlink()
 
 
-def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple[List[str], str, List[str]]:
+def _set_on_master(plan: PlannedFix, state: RunState, deps: Deps, wt: Path):
+    """The applier's refusal (AlreadySet) when this plan is applied to master's files (the worktree's
+    HEAD), or False when it would edit them: then an earlier fix of this run made this plan's edit.
+    Unknown (the probe failed some other way) counts as on master: never a false applied."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        for rel in {appliers.FILE_FOR[plan.recipe], "Dockerfile"}:
+            (base / rel).parent.mkdir(parents=True, exist_ok=True)
+            (base / rel).write_text(gitops.git(deps.run, wt, "show", f"HEAD:{rel}", check=False))
+        try:
+            _apply_one(plan, state, deps, base, probe=True)
+        except appliers.AlreadySet as exc:
+            return exc
+        except Exception as exc:  # noqa: BLE001
+            return appliers.AlreadySet(f"could not tell whether master already has this edit ({_err(exc)})")
+    return False
+
+
+def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path,
+               probe: bool = False) -> Tuple[List[str], str, List[str]]:
+    """`probe`: only the edit, no follow-up checks (a dry application to master's files)."""
     r = plan.recipe
     if r in (Recipe.REQUIREMENTS_PIN, Recipe.SETUPTOOLS_PIN):
         package = "setuptools" if r is Recipe.SETUPTOOLS_PIN else plan.package
-        return (*appliers.requirements_pin(wt, package, plan.target_version), [])
+        files, detail = appliers.requirements_pin(wt, package, plan.target_version, plan.cves)
+        return files, detail, _unverified_pin(detail, package)
     if r is Recipe.PIP_CONSTRAINT:
-        return (*appliers.pip_constraint(wt, plan.package, plan.target_version), [])
+        files, detail = appliers.pip_constraint(wt, plan.package, plan.target_version, plan.cves)
+        return files, detail, _unverified_pin(detail, plan.package)
     if r is Recipe.NPM_DIRECT_BUMP:
         return (*appliers.npm_direct_bump(wt, plan.package, plan.target_version), [])
     if r is Recipe.NPM_OVERRIDE:
@@ -116,16 +160,34 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
         _, guard = tool_dir_overrides((wt / "Dockerfile").read_text(), tool_dir or "")
         current = NpmRegistry(deps.web).dist_tag(guard[0]) if guard else None
         name = npm_name_from_path(plan.path) or plan.package
-        return (*appliers.npm_override(wt, tool_dir, name, plan.target_version, current), [])
+        pinners = list({(p.package, p.version, p.spec): p for f in _os_rows(plan, state)
+                        for p in f.classification.pinners}.values())
+        files, detail = appliers.npm_override(wt, tool_dir, name, plan.target_version, current,
+                                              sorted(pinners, key=lambda p: (p.package, p.version)), plan.cves)
+        return files, detail, ([] if pinners else [
+            f"the {name} override's removal marker could not name the packages that require {name} "
+            f"({appliers.PINNERS_NOT_VERIFIED}): list them from the resolved tree before removing it"])
+    if r is Recipe.OS_PIN_BUMP:
+        rows = _os_rows(plan, state)
+        pinned = sorted({b for f in rows for b in f.classification.pins})
+        if not pinned:
+            raise appliers.ApplyError(_no_binaries(plan, rows, "pinned binary names"))
+        confirmed = pin_versions(rows)
+        if plan.target_version not in confirmed:
+            raise appliers.ApplyError(f"pin target {plan.target_version} is not a version the OS gate confirmed in a "
+                                      f"noble pocket ({', '.join(confirmed) or 'none'})")
+        return (*appliers.os_pin_bump(wt, pinned, plan.target_version), [])
     if r is Recipe.OS_ONLY_UPGRADE:
-        rows = [f for f in state.findings if f.classification and f.classification.binaries
-                and f.package == plan.package and f.version == plan.version]
+        all_rows = _os_rows(plan, state)
+        rows = [f for f in all_rows if f.classification.binaries]
         binaries = sorted({b for f in rows for b in f.classification.binaries})
         if not binaries:
-            raise appliers.ApplyError("no binary package names recorded for this source (OS gate evidence)")
+            raise appliers.ApplyError(_no_binaries(plan, all_rows, "binary package names"))
         # the comment records the evidence's fixed version, not the model's answer
         fixed = next((v for f in rows for v in f.classification.fixed_versions if "esm" not in v), plan.target_version)
         files, detail, names = appliers.os_only_upgrade(wt, binaries, plan.package, plan.cves, fixed)
+        if probe:
+            return files, detail, []
         try:
             dead = appliers.dead_names(deps.run, names)
         except appliers.ApplyError as exc:
@@ -133,17 +195,59 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
         return files, detail, ([f"--only-upgrade block has dead names (apt cannot resolve them): {', '.join(dead)}"]
                                if dead else [])
     if r in AGENT_RECIPES:
+        versions = {p.version for p in plan.parts()}
         fixed = sorted({v for f in state.findings if f.classification and f.package == plan.package
-                        and f.version == plan.version for v in f.classification.fixed_versions})
+                        and f.version in versions for v in f.classification.fixed_versions})
         return _agent(plan, deps, wt, fixed)
     raise appliers.ApplyError(f"no applier for {r.value}")
 
 
+def _unverified_pin(detail: str, package: str) -> List[str]:
+    """A new transitive pin's marker cannot name what requires the package: say so in the report."""
+    if not detail.endswith(appliers.NEW_PIN):
+        return []
+    return [f"new transitive pin on {package}: its removal marker cannot name the packages that require it "
+            f"({appliers.PINNERS_NOT_VERIFIED}); check them before removing the pin"]
+
+
+def _os_rows(plan: PlannedFix, state: RunState):
+    """The rows the plan covers (its groups' CVEs at their versions), not every row of the source:
+    another CVE's rebuild-clearable row records binaries too."""
+    parts = {(p.version, p.path, c) for p in plan.parts() for c in p.cves}
+    return [f for f in state.findings if f.classification and f.package == plan.package
+            and (f.version, f.path, f.cve_id) in parts]
+
+
+def _no_binaries(plan: PlannedFix, rows, what: str) -> str:
+    """Why an OS fix has nothing to edit: which verdict left the source's binaries unresolved."""
+    last = [f.classification.evidence[-1] for f in rows if f.classification.evidence]
+    gate = next((e for f in rows for e in reversed(f.classification.evidence) if e.kind is Pending.R_GATE), None)
+    why = f"the OS gate said '{gate.verdict}: {gate.detail[:160]}'" if gate else "the OS gate never checked it"
+    judged = [e for e in last if e.kind is Pending.JUDGMENT and e.verdict == "needs-fix"]
+    by = "; judge_rebuild then moved it to needs-fix without them" if judged else ""
+    return (f"no {what} recorded for {plan.package} {', '.join(sorted({p.version for p in plan.parts()}))} "
+            f"(OS gate evidence): {why}{by}")
+
+
 # lines a recipe may change (added or removed); anything else in the diff fails the fix
+# (whole-line shapes, not keywords: a keyword such as `rbenv` or `deps.json` would also admit an
+# `rm` of a default gemspec or a new .deps.json sed; gitops.appeasement refuses those on any path)
+# `# remove when ...`, or the code appliers' / review_fix's `# remove "<pkg>" when ...`; its `#   ` continuation
+# lines are admitted only under such a head (_marker_continuations), never any `#   ` comment
+MARKER = r'^\s*# remove (?:"[^"]+" )?when\b'
+MARKER_CONT = re.compile(r"^\s*#   \S")
+AND = r"(\s*&&\s*\\)?\s*$"
+# the SDK RUN's runtime assertion message lists the CVE ids the ASP.NET floor closes
+ASPNET_ERROR = (r'^\s*\{ echo "ERROR: ASP\.NET Core runtime \$\{ASPNET\} < \$\{DOTNET_ASPNET_MIN\} '
+                r'\((?:CVE-\d{4}-\d+|GHSA-[\w-]+)(?: / (?:CVE-\d{4}-\d+|GHSA-[\w-]+))* not fixed\)" >&2; exit 1; \}' + AND)
 CHANGE_PATTERNS = {
-    Recipe.DOTNET_SDK_BUMP: r"DOTNET_|deps\.json|# remove when",
-    Recipe.RUBY_VERSION_BUMP: r"RUBY_VERSION|gem install|want|rbenv|# remove when|Gem\.loaded_specs|^\s*&&\s*\\?\s*$",
-    Recipe.RUBY_GEM_INSTALL: r"gem install|want|rbenv|# remove when|Gem\.loaded_specs|^\s*&&\s*\\?\s*$",
+    Recipe.DOTNET_SDK_BUMP: r"^\s*ARG DOTNET_(SDK_VERSION|ASPNET_MIN)=\S+\s*$|^\s*DOTNET_SHA512=\"[0-9a-fA-F]+\"" + AND
+                            + "|" + ASPNET_ERROR + "|" + MARKER,
+    Recipe.RUBY_VERSION_BUMP: r"^\s*ARG RUBY_VERSION=\S+\s*$|^\s*gem install [\w.-]+ -v \S+ --no-document" + AND
+                              + r"|^\s*rbenv rehash" + AND + r"|^\s*want = \{.*\};\s*\\\s*$|Gem\.loaded_specs|^\s*&&\s*\\?\s*$|"
+                              + r'^\s*ruby_min = "[\d.]+";\s*\\\s*$|' + MARKER,
+    Recipe.RUBY_GEM_INSTALL: r"^\s*gem install [\w.-]+ -v \S+ --no-document" + AND + r"|^\s*rbenv rehash" + AND
+                             + r"|^\s*want = \{.*\};\s*\\\s*$|Gem\.loaded_specs|^\s*&&\s*\\?\s*$|" + MARKER,
     Recipe.JARTOOL_BUMP: r"VERSION|REMOTE_PATH",
 }
 
@@ -177,6 +281,19 @@ def _agent(plan: PlannedFix, deps: Deps, wt: Path, fixed: List[str] = ()) -> Tup
     return [allowed], f"edit agent ({turns} turns): {text}", []
 
 
+def _marker_continuations(text: str) -> set:
+    """The `#   ` continuation lines of every removal marker head in `text`."""
+    out, head = set(), False
+    for line in text.splitlines():
+        if re.match(MARKER, line):
+            head = True
+        elif head and MARKER_CONT.match(line):
+            out.add(line)
+        else:
+            head = False
+    return out
+
+
 def _check_agent_result(plan: PlannedFix, deps: Deps, wt: Path, allowed: str, expect: List[str]) -> None:
     """The agent never declares success: code checks the values the recipe must produce, and
     that every changed line belongs to the recipe (no unrelated deletions)."""
@@ -185,8 +302,15 @@ def _check_agent_result(plan: PlannedFix, deps: Deps, wt: Path, allowed: str, ex
     if missing:
         raise appliers.ApplyError(f"edit agent result check: {allowed} does not contain {missing}")
     pattern = re.compile(CHANGE_PATTERNS[plan.recipe])
-    diff = [l for l in gitops.git(deps.run, wt, "diff", "HEAD", "--", allowed).splitlines()
-            if l[:1] in "+-" and not l.startswith(("+++", "---")) and l[1:].strip()]
+    changed = gitops.changed_lines(deps.run, wt, allowed)
+    diff = [sign + text for sign, text, _ in changed]
+    # an SDK bump may delete a dead .deps.json sed or move its target (SKILL.md .NET step 3); the
+    # appeasement check refuses any added line there that is more than a version change
+    sed = {sign + text for sign, text, inst in changed
+           if plan.recipe is Recipe.DOTNET_SDK_BUMP and gitops.DEPS_JSON.search(inst) and gitops.WRITES.search(inst)}
+    appeased = gitops.appeasement(changed) if Path(allowed).name.startswith("Dockerfile") else []
+    if appeased:
+        raise appliers.ApplyError("edit agent result check: " + "; ".join(appeased[:3]))
     # a comment line that records CVE ids is the Dockerfile's own convention (the per-gem / per-SDK
     # CVE notes) and changes nothing that runs: it may be added or extended, but every id on a
     # removed note must still be on an added one
@@ -195,7 +319,10 @@ def _check_agent_result(plan: PlannedFix, deps: Deps, wt: Path, allowed: str, ex
         if not CVE_COMMENT.match(l[1:]):
             return False
         return l[0] == "+" or set(CVE_ID.findall(l)) <= added_ids
-    stray = [l[1:].strip()[:80] for l in diff if not pattern.search(l[1:]) and not note_ok(l)]
+    cont = ({"+" + l for l in _marker_continuations(text)}
+            | {"-" + l for l in _marker_continuations(gitops.git(deps.run, wt, "show", f"HEAD:{allowed}", check=False))})
+    stray = [l[1:].strip()[:80] for l in diff
+             if not pattern.search(l[1:]) and not note_ok(l) and l not in sed and l not in cont]
     if stray:
         raise appliers.ApplyError(f"edit agent changed lines outside the recipe: {stray[:3]}")
 
@@ -329,7 +456,7 @@ def unit_tests(state: RunState, deps: Deps) -> dict:
         return {"tests_passed": True, "caveats": [msg],
                 "log": [f"unit_tests: passed - no test fails only with the fix; {msg}"]}
     tail = f"{result.why}; {tail}"
-    applied = {a.group: a for a in state.applied if a.outcome == "applied"}
+    applied = _by_key(a for a in state.applied if a.outcome == "applied")
     findings = _mark(state, applied, Label.NOT_LANDED, "rejected by the unit tests: ")
     if os.environ.get("BUILD_URL"):     # SKILL.md step 10: a CI workspace is wiped, do not claim it was kept
         where = "the worktree could not be preserved for investigation (CI run)"
@@ -355,7 +482,7 @@ def coverage_gate(state: RunState, deps: Deps) -> dict:
                 "log": [f"coverage_gate: invalid - {invalid}"]}
     text = f"base {results['base']}% -> branch {results['branch']}%"
     if results["branch"] < results["base"]:
-        applied = {a.group: a for a in state.applied if a.outcome == "applied"}
+        applied = _by_key(a for a in state.applied if a.outcome == "applied")
         return {"coverage": text, "findings": _mark(state, applied, Label.NOT_LANDED, f"coverage gate ({text}): "),
                 "stop_reason": f"coverage drops ({text}): codecov/project would block the PR; "
                 "add or extend a unit test before pushing", "log": [f"coverage_gate: DROP {text}"]}

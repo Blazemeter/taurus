@@ -50,7 +50,7 @@ def test_rows_a_lookup_decided_are_asked_again_policy_rows_are_not(monkeypatch):
 
 def test_nothing_to_recheck():
     out = recheck.pre_pr_recheck(RunState(findings=[]), make_deps())
-    assert out == {"log": ["pre_pr_recheck: nothing to re-check"]}
+    assert out == {"log": ["pre_pr_recheck: nothing to re-check"], "recheck": "done"}
 
 
 def test_the_recheck_reads_the_first_pass_cache_with_a_short_age_limit(monkeypatch):
@@ -126,6 +126,7 @@ def test_a_failing_recheck_is_a_caveat_never_a_stop(monkeypatch):
                                  make_deps())
     assert "stop_reason" not in out and "findings" not in out
     assert out["caveats"][0].startswith("pre-PR re-check failed (RuntimeError: git fetch failed)")
+    assert out["recheck"] == "failed"           # the report and Slack label the counts with it
 
 
 def test_a_new_r_the_branch_scan_still_shows_at_the_old_version_is_held_back(monkeypatch):
@@ -163,3 +164,17 @@ def test_a_needed_row_the_recheck_finds_rebuild_clearable_stays_a_suppression_ca
     assert out["log"][-1] == ("pre_pr_recheck: 1 CVEs re-checked; 0 rows now rebuild-clearable, 0 rows now fixable "
                               "but not in this PR, 1 fixed by Ubuntu but with no fix in Prisma's record, suppression "
                               "candidates (perl)")
+    assert out["recheck_misclassified"] == []          # still not actionable: nothing for write_lesson
+
+
+def test_a_row_the_recheck_finds_fixable_is_handed_to_the_lesson_step(monkeypatch):
+    """SKILL.md step 15 sub-step 4: a misclassification found here is a durable lesson candidate;
+    write_lesson tells a trap from timing. Rows that stay not actionable are not handed over."""
+    rows = [row("CVE-1", "libnew"), row("CVE-5", "libnew"), row("CVE-2", "libr", status=ESM),
+            row("CVE-3", "libsame")]
+    monkeypatch.setattr(recheck, "STEPS", fake_steps({"libnew": None, "libr": Label.REBUILD_CLEARABLE}))
+    out = recheck.pre_pr_recheck(RunState(findings=rows), make_deps())
+    wrong = out["recheck_misclassified"]
+    assert len(wrong) == 2 and not any("libsame" in w for w in wrong)
+    assert wrong[0].startswith("libnew 1.0-1 (CVE-1, CVE-5): first pass: not actionable")
+    assert "re-check: fixable" in wrong[0] and "re-check: rebuild-clearable" in wrong[1]

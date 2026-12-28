@@ -307,11 +307,67 @@ def test_a_new_cve_inside_a_new_sdk_tree_fails_the_gate():
     assert ("CVE-D", "gate-failing") in new_cve(out)
 
 
-def test_a_newly_installed_package_outside_every_edited_tree_is_reported_only():
+def test_a_newly_installed_package_outside_every_edited_tree_fails_the_gate():
+    """Audit slice 3 #37: a new package fails unless a cause other than the edit is named; an Ubuntu
+    `needed` entry is no drift for it (there is no baseline version the advisory could cover)."""
     data = twistcli([("CVE-N", "brandnew", "1.0", "package", "medium")],
                     AFTER + [("package", "brandnew", "1.0", "/var/lib/dpkg/status")])
-    out, _ = gate(fixed_state(), world(console(data)))
-    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-N", "moved")]
+    http = world(console(data))
+    http.on("GET", r"ubuntu\.com/security/cves/CVE-N\.json$", FakeResponse(body={"packages": [
+        {"name": "brandnew", "statuses": [{"release_codename": "noble", "status": "needed", "description": ""}]}]}))
+    out, _ = gate(fixed_state(), http)
+    assert out["gate"].outcome == "failed" and new_cve(out) == [("CVE-N", "gate-failing")]
+    assert "newly installed" in out["gate"].new_cves[0].cause
+
+
+def os_upgrade_state():
+    return fixed_state(Recipe.OS_ONLY_UPGRADE, "libfoo", "1.0-1", "/var/lib/dpkg/status", FixType.OS_PACKAGE, "1.0-2")
+
+
+def test_a_new_os_package_an_apt_only_upgrade_pulls_in_fails_the_gate():
+    """Audit slice 3 #36: --only-upgrade re-resolves every OS package, so a new dependency is in scope."""
+    dpkg_path = "/var/lib/dpkg/status"
+    data = twistcli([("CVE-B", "libbar1", "2.0-1", "package", "high")],
+                    [("package", "libfoo", "1.0-2", dpkg_path), ("package", "libbar1", "2.0-1", dpkg_path)]
+                    + BASE_PKGS[:2])
+    out, _ = gate(os_upgrade_state(), world(console(data)))
+    assert out["gate"].outcome == "failed" and new_cve(out) == [("CVE-B", "gate-failing")]
+    assert "newly installed" in out["gate"].new_cves[0].cause
+
+
+def test_an_os_package_that_moves_beside_an_apt_only_upgrade_is_reported_only():
+    # SKILL.md step 15: packages that moved without an edit (rebuild re-resolution) are reported, never
+    # gate-failing; the re-resolved trees are the npm overrides parent's and the wheel's requirements tree only
+    dpkg_path = "/var/lib/dpkg/status"
+    data = twistcli([("CVE-B", "libbar1", "2.1-1", "package", "high")],
+                    [("package", "libfoo", "1.0-2", dpkg_path), ("package", "libbar1", "2.1-1", dpkg_path)]
+                    + BASE_PKGS[:2])
+    base = BASE_PKGS + [("package", "libbar1", "2.0-1", dpkg_path)]
+    out, _ = gate(os_upgrade_state(), world(console(data), base_pkgs=base))
+    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-B", "moved")]
+
+
+def test_a_feed_update_on_an_unchanged_os_package_still_passes_an_apt_only_upgrade():
+    dpkg_path = "/var/lib/dpkg/status"
+    data = twistcli([("CVE-F", "libqux", "3.0-1", "package", "high")],
+                    [("package", "libfoo", "1.0-2", dpkg_path), ("package", "libqux", "3.0-1", dpkg_path)]
+                    + BASE_PKGS[:2])
+    out, _ = gate(os_upgrade_state(), world(console(data), base_pkgs=BASE_PKGS + [("package", "libqux", "3.0-1",
+                                                                                     dpkg_path)]))
+    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-F", "moved")]
+    assert out["gate"].new_cves[0].cause.startswith("unchanged package and paths")
+
+
+def test_a_new_gem_a_gem_install_pulls_in_fails_the_gate():
+    """Audit slice 3 #36: a dependency gem new to the image fails the gate unless another cause is named."""
+    spec = "/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications"
+    state = fixed_state(Recipe.RUBY_GEM_INSTALL, "json", "2.9.1", f"{spec}/default", FixType.RUBY_GEM, "2.19.9")
+    data = twistcli([("CVE-1", "json", "2.9.1", "gem", "high"), ("CVE-G", "newdep", "1.0.0", "gem", "high")],
+                    [("gem", "json", "2.9.1", f"{spec}/default"), ("gem", "newdep", "1.0.0", spec)])
+    text = console(data, extra="#21 5.471 Ruby CVE check OK: ruby=3.4.13 json=2.19.9")
+    out, _ = gate(state, world(text, base_pkgs=[("gem", "json", "2.9.1", f"{spec}/default")]))
+    assert out["gate"].outcome == "failed" and verdicts(out) == ["runtime-patched"]
+    assert new_cve(out) == [("CVE-G", "gate-failing")] and "newly installed" in out["gate"].new_cves[0].cause
 
 
 def test_a_newly_installed_package_inside_an_edited_tree_fails_the_gate():
@@ -388,15 +444,119 @@ def test_the_branch_rebuild_settles_every_row_left_to_the_rebuild():
     assert by["tar"].label is Label.NOT_LANDED and by["tar"].scanner_lag
     assert by["tar"].note.startswith("branch build #700 installed 1.35-0.5 (fixed in 1.35-0.5), but the scanner")
     assert by["cups"].label is Label.NOT_LANDED and by["cups"].scanner_lag
-    assert by["keep"].label is Label.NOT_LANDED and not by["keep"].scanner_lag      # rebuild kept the old version
+    # same version on the branch: maybe cached layers (master builds --no-cache), not proof either way
+    assert by["keep"].label is Label.INCONCLUSIVE and not by["keep"].scanner_lag
     assert by["gone"].label is Label.REBUILD_CLEARABLE                             # the rebuild cleared it
     assert by["gone"].evidence[-1].verdict == "rebuild-clearable"                  # the PR line shows why
     assert by["npmish"].label is Label.INCONCLUSIVE                                # untouched
     c = count((f, f.classification) for f in final.findings)
     assert c.rebuild_clearable == 1
     assert "settle_rebuild: installed but still flagged: cups, tar" in out["log"]
-    assert [d.split(" (")[0] for d in out["disproved"]] == ["tar 1.35-0.4", "cups 2.4-7.14", "keep 1.0"]
+    assert [d.split(" (")[0] for d in out["disproved"]] == ["tar 1.35-0.4", "cups 2.4-7.14"]
     assert out["disproved"][0].startswith("tar 1.35-0.4 (CVE-T): judged rebuild-clearable; branch build #700")
+
+
+def test_the_same_version_on_a_cached_branch_build_is_inconclusive_never_disproved():
+    """slice5 #48: taurus-branch-builder reuses cached layers, master builds --no-cache. A row still at the
+    same version on the branch is not proof a rebuild does not fix it: inconclusive, no lesson input,
+    and never counted R (so no R-only PR is opened on it)."""
+    from prisma_graph.nodes import deliver
+    from prisma_graph.tests.test_deliver import deps_for
+    rows = [os_row("CVE-K", "keep", "1.0", Label.REBUILD_CLEARABLE),
+            os_row("CVE-I", "inc", "1.0", Label.INCONCLUSIVE, "inconclusive")]
+    flagged = [("CVE-K", "keep", "1.0", "package", "medium"), ("CVE-I", "inc", "1.0", "package", "medium")]
+    out, final, by = settled(rows, flagged)
+    for pkg in ("keep", "inc"):
+        assert by[pkg].label is Label.INCONCLUSIVE and not by[pkg].scanner_lag
+        assert "may have reused cached layers" in by[pkg].note
+        assert by[pkg].evidence[-1].verdict == "inconclusive"
+    assert out["disproved"] == []
+    assert "settle_rebuild: same version on the branch, maybe cached layers: inc, keep" in out["log"]
+    counts = count((f, f.classification) for f in final.findings)
+    assert counts.rebuild_clearable == 0
+    # no fix PR (the gate is set aside) and nothing rebuild-clearable left: no R-only PR
+    state = final.model_copy(update={"gate": None, "counts": counts})
+    assert deliver.decide_delivery(state, deps_for())["delivery"] is not deliver.PrKind.R_ONLY
+
+
+BRANCH_STEPS = """[2026-12-28T10:00:01.000Z] #7 [system-deps 2/9] RUN apt-get update &&     apt-get install -y libran
+#7 0.512 Setting up libran (1.0) ...
+#7 DONE 12.3s
+#8 [system-deps 3/9] RUN apt-get install -y libcached
+#8 CACHED
+#9 [system-deps 4/9] RUN curl -fsSL https://deb.example/setup_22.x &&     apt-get install -y nodejs
+#9 DONE 3.0s
+#10 [a 1/2] RUN apt-get install -y libtwice
+#10 DONE 1.0s
+#11 [b 1/2] RUN apt-get install -y libtwice
+#11 CACHED
+#12 [b 2/2] RUN apt-get install -y libfailed
+#12 ERROR: process did not complete successfully
+"""
+RAN = "RUN apt-get update &&     apt-get install -y libran"        # the master log keeps the indent
+CACHED = "RUN apt-get install -y libcached"
+NODE = "RUN curl -fsSL https://deb.example/setup_${NODE_VERSION}.x &&     apt-get install -y nodejs"
+
+
+def test_build_steps_reads_buildkit_and_classic_consoles():
+    steps = verify.build_steps(BRANCH_STEPS)
+    assert steps["RUN apt-get update && apt-get install -y libran"] == "ran"
+    assert steps["RUN apt-get install -y libcached"] == "cached"
+    assert steps["RUN apt-get install -y libtwice"] == "cached"         # one occurrence cached: not proof
+    assert steps["RUN apt-get install -y libfailed"] == "unknown"
+    classic = ("Step 4/9 : RUN apt-get install -y liba\n ---> Running in 1f2e3d\nSetting up liba (1.0) ...\n"
+               "Step 5/9 : RUN apt-get install -y libb\n ---> Using cache\n ---> 0a1b2c\n"
+               "Step 6/9 : COPY x /x\n")
+    assert verify.build_steps(classic) == {"RUN apt-get install -y liba": "ran", "RUN apt-get install -y libb": "cached",
+                                           "COPY x /x": "unknown"}
+    # the real taurus-branch-builder console (BuildKit): a step with output but no DONE in the excerpt
+    real = verify.build_steps((FIXTURES / "branch_build_603_excerpt.txt").read_text())
+    assert list(real.values()) == ["unknown"] and next(iter(real)).startswith('RUN eval "$(/usr/local/rbenv/bin/rbenv')
+
+
+def test_the_same_version_is_proof_only_on_a_step_the_branch_build_ran():
+    """Review of db58f397: taurus-branch-builder keeps its layer cache and the graph re-applies the same
+    unmerged fix every run, so a step after the edit can be a cache hit. The same version is proof
+    (not-landed, disproved) only when the console shows the row's install step ran; a CACHED step, one
+    the console does not show, one cached in another stage or an unknown step stays inconclusive."""
+    def step_row(pkg, steps):
+        r = os_row(f"CVE-{pkg}", pkg, "1.0", Label.REBUILD_CLEARABLE)
+        r.classification.install_steps = steps
+        return r
+    rows = [step_row("ran", [RAN]), step_row("node", [NODE]), step_row("cached", [CACHED]),
+            step_row("both", [RAN, CACHED]), step_row("twice", ["RUN apt-get install -y libtwice"]),
+            step_row("missing", ["RUN apt-get install -y libelsewhere"]), step_row("unknown", [])]
+    flagged = [(f"CVE-{r.package}", r.package, "1.0", "package", "medium") for r in rows]
+    out, final = gate(fixed_state(findings=[row(), *rows]),
+                      world(console(twistcli(flagged, AFTER), extra=BRANCH_STEPS)))
+    by = {f.package: f.classification for f in final.findings}
+    for pkg in ("ran", "node"):                 # BuildKit prints ${NODE_VERSION} expanded: still the step
+        assert by[pkg].label is Label.NOT_LANDED and "ran its install step, not a cached layer" in by[pkg].note
+    assert sorted(d.split(" (")[0] for d in out["disproved"]) == ["node 1.0", "ran 1.0"]
+    for pkg in ("cached", "both", "twice", "missing", "unknown"):
+        assert by[pkg].label is Label.INCONCLUSIVE and "may have reused cached layers" in by[pkg].note
+    # no step lines in the console (or none kept): every same-version row may be cached
+    out, final = gate(fixed_state(findings=[row(), *rows]), world(console(twistcli(flagged, AFTER))))
+    assert out["disproved"] == [] and final.branch_steps == {}
+
+
+def test_an_exactly_pinned_row_at_the_same_version_is_not_landed_never_cached():
+    """The pin forces the same version on master too: the cached-layer caveat does not apply."""
+    pinned = os_row("CVE-P", "pinned", "1.0", Label.INCONCLUSIVE, "inconclusive")
+    pinned.classification.pins = {"pinned": "RUN apt-get install -y pinned=1.0"}
+    _, _, by = settled([pinned], [("CVE-P", "pinned", "1.0", "package", "medium")])
+    assert by["pinned"].label is Label.NOT_LANDED and "exact apt pin" in by["pinned"].note
+
+
+def test_an_in_window_row_stays_inconclusive_even_when_the_branch_scan_shows_it_gone():
+    """A fix published inside the master build window is inconclusive, never R (SKILL.md): gone from
+    the branch scan, the gate passed and this run did not edit it still does not promote it."""
+    w = os_row("CVE-W", "inwin", "1.0", Label.INCONCLUSIVE, "inconclusive")
+    w.classification.evidence[-1].window = True
+    g = os_row("CVE-G", "outwin", "1.0", Label.INCONCLUSIVE, "inconclusive")
+    _, _, by = settled([w, g], [])
+    assert by["inwin"].label is Label.INCONCLUSIVE
+    assert by["outwin"].label is Label.REBUILD_CLEARABLE
 
 
 def test_a_new_version_still_below_the_fix_or_with_no_known_fix_is_never_a_suppression_candidate():
@@ -447,7 +607,7 @@ def test_a_disproved_model_call_names_the_model_and_its_lesson_for_the_lesson_st
     judged = judged.model_copy(update={"classification": c.model_copy(update={"evidence": c.evidence + [
         Evidence(kind=Pending.JUDGMENT, verdict="rebuild-clearable", detail="published after the push "
                  "(lesson: libj clears on rebuild)")]})})
-    out, _, by = settled([judged], [("CVE-J", "libj", "1.0", "package", "medium")])
+    out, _, by = settled([judged], [("CVE-J", "libj", "1.1", "package", "medium")])     # still below the fix 9
     assert by["libj"].label is Label.NOT_LANDED
     assert out["disproved"][0].startswith("libj 1.0 (CVE-J): judged rebuild-clearable (the model's call, not the "
                                           "evidence steps': published after the push (lesson: libj clears on rebuild))")

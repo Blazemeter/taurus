@@ -1,7 +1,9 @@
 """Phase 4b/4c: branch + worktree, appliers, the edit agent, the diff guard, unit tests,
 coverage gate, local commit. Real git against temp repos; docker / tests / the model scripted."""
+import re
 import subprocess
 from datetime import date
+from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -9,9 +11,10 @@ from langchain_core.messages import AIMessage
 from prisma_graph.classify import classify
 from prisma_graph.fixes import gitops
 from prisma_graph.fixes.edit_agent import AgentTools, run_edit_agent
-from prisma_graph.nodes import fixing
+from prisma_graph.nodes import deliver, fixing
 from prisma_graph.state import Finding, FixType, Label, PlannedFix, Recipe, RunState
 from prisma_graph.tests.fakes import FIXTURES, FakeLLM, Shell, git_repo
+from prisma_graph.tests.test_appliers import SEMVER_MARKER, SEMVER_PINNERS as PINNERS
 from prisma_graph.tests.helpers import make_deps
 
 REPO_FILES = {rel: (FIXTURES / "repo" / rel).read_text()
@@ -101,6 +104,53 @@ def test_os_fix_runs_the_dead_name_sweep_and_reports_dead_entries(repo):
     assert "        libfoo1 \\\n        coreutils && \\" in text and "#   libfoo1 (foo):" in text
 
 
+def test_an_exactly_pinned_os_binary_goes_gate_plan_apply_and_the_pin_is_raised(tmp_path):
+    """slice2 #41: the OS gate said needs-fix for a pinned binary with no binaries, and the applier
+    refused. Now the gate records the pin, the plan may only raise it, and the applier does."""
+    from prisma_graph.nodes import plan as plan_node
+    from prisma_graph.nodes.evidence_ubuntu import os_r_gate
+    from prisma_graph.tests.test_evidence_os_runtime import BUILD, gate_row, pinned_world
+    files = dict(REPO_FILES, Dockerfile=REPO_FILES["Dockerfile"].replace(
+        "        ca-certificates \\\n", "        ca-certificates \\\n        libheif1=1.17.6-1ubuntu4.6 \\\n", 1))
+    repo = git_repo(tmp_path, files)
+    decisions = [{"group": "g1", "action": "apply", "recipe": "os-pin-bump", "target_version": "1.17.6-1ubuntu4.7",
+                  "reason": "the exact pin holds it back"}]
+    deps = make_deps(run=Shell(), http=pinned_world(), llm=FakeLLM({"plan_fixes": {"decisions": decisions}}))
+    deps.repo_root = repo
+    gated = os_r_gate(RunState(findings=[gate_row()], master_build=BUILD), deps)["findings"]
+    planned = plan_node.plan_fixes(RunState(findings=gated), deps)
+    [p] = planned["fix_plan"]
+    branch = fixing.prepare_branch(RunState(), deps)
+    state = RunState(findings=planned["findings"], fix_plan=[p], fix_branch=branch["fix_branch"],
+                     worktree=branch["worktree"])
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert (a.outcome, a.recipe, a.files) == ("applied", Recipe.OS_PIN_BUMP, ["Dockerfile"])
+    text = (repo / ".worktrees" / state.fix_branch / "Dockerfile").read_text()
+    assert "libheif1=1.17.6-1ubuntu4.7 \\" in text and "libheif1=1.17.6-1ubuntu4.6" not in text
+    # a target the OS gate did not confirm in a noble pocket is refused by the applier too
+    state = state.model_copy(update={"fix_plan": [p.model_copy(update={"target_version": "1.17.6-1ubuntu4.9"})]})
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "failed" and "not a version the OS gate confirmed in a noble pocket" in a.detail
+
+
+def test_an_os_row_judged_needs_fix_without_binaries_says_what_is_missing(repo):
+    from prisma_graph.state import Evidence, Pending
+    deps = deps_for(repo)
+    row = Finding(cve_id="CVE-9", severity="high", package="foo", version="1.0-1", fix_status="fixed in 1.0-2",
+                  path="/var/lib/dpkg/status")
+    c = classify(row)
+    c = c.model_copy(update={"evidence": [
+        Evidence(kind=Pending.R_GATE, verdict="inconclusive", detail="master #1 log is missing or incomplete"),
+        Evidence(kind=Pending.JUDGMENT, verdict="needs-fix", detail="a lesson says so")]})
+    state = prepared(repo, deps, plan(Recipe.OS_ONLY_UPGRADE, "foo", "1.0-2", "/var/lib/dpkg/status",
+                                      FixType.OS_PACKAGE, "1.0-1", ["CVE-9"]),
+                     findings=[row.model_copy(update={"classification": c})])
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "failed"
+    assert ("no binary package names recorded for foo 1.0-1 (OS gate evidence): the OS gate said 'inconclusive: "
+            "master #1 log is missing or incomplete'; judge_rebuild then moved it to needs-fix") in a.detail
+
+
 def test_a_refused_fix_is_reported_and_the_worktree_stays_clean(repo):
     deps = deps_for(repo)
     state = prepared(repo, deps, plan(Recipe.NPM_DIRECT_BUMP, "newman", "6.2.4", fix_type=FixType.NPM_DIRECT),
@@ -116,7 +166,7 @@ def test_the_diff_guard_rejects_a_change_outside_the_recipe_file(repo, monkeypat
     state = prepared(repo, deps, plan(Recipe.REQUIREMENTS_PIN, "urllib3", "2.9.0"))
     wt = repo / ".worktrees" / state.fix_branch
 
-    def sneaky(worktree, package, target):
+    def sneaky(worktree, package, target, cves=()):
         (worktree / "Dockerfile").write_text((worktree / "Dockerfile").read_text() + "# extra\n")
         return ["requirements.txt"], "pinned"
     monkeypatch.setattr(fixing.appliers, "requirements_pin", sneaky)
@@ -270,6 +320,36 @@ def test_full_run_plans_applies_tests_and_commits_locally(repo):
 
 # ---------------------------------------------------------------- added after the phase-4 review
 
+def test_an_earlier_os_entry_does_not_make_a_plan_whose_binaries_master_already_lists_applied(repo):
+    """Review: two --only-upgrade plans for one source (same edit_target): the second's binary was already
+    on master's list, so the first fix did not add it - it fails as before, not "the same edit" (its old
+    version stays installed and would fail check 1 for the whole gate)."""
+    deps = deps_for(repo, Shell({"docker run": lambda cmd, cwd: (0, "")}))
+
+    def os_row(cve, ver, binaries):
+        r = Finding(cve_id=cve, severity="high", package="foo", version=ver, fix_status="fixed in 1.0-9",
+                    path="/var/lib/dpkg/status")
+        return r.model_copy(update={"classification": classify(r).model_copy(update={"binaries": binaries})})
+
+    def run(second_binaries):
+        state = prepared(repo, deps,
+                         plan(Recipe.OS_ONLY_UPGRADE, "foo", "1.0-9", "/var/lib/dpkg/status", FixType.OS_PACKAGE,
+                              "1.0-1", ["CVE-A"]),
+                         plan(Recipe.OS_ONLY_UPGRADE, "foo", "1.0-8", "/var/lib/dpkg/status", FixType.OS_PACKAGE,
+                              "1.0-2", ["CVE-B"]),
+                         findings=[os_row("CVE-A", "1.0-1", ["libfoo1"]), os_row("CVE-B", "1.0-2", second_binaries)])
+        out = fixing.apply_fixes(state, deps)
+        subprocess.run(["git", "worktree", "remove", "--force", state.worktree], cwd=repo)
+        subprocess.run(["git", "branch", "-D", state.fix_branch], cwd=repo, capture_output=True)
+        return out["applied"]
+    first, second = run(["libgcrypt20"])                       # on master's list before this run
+    assert (first.outcome, second.outcome) == ("applied", "failed")
+    assert "libgcrypt20 already in the --only-upgrade list" in second.detail
+    first, second = run(["libfoo1"])                           # the first fix added it: the same edit
+    assert (first.outcome, second.outcome) == ("applied", "applied")
+    assert second.detail.startswith("the same edit as an earlier fix of this run")
+
+
 def test_a_failed_fix_on_a_file_an_earlier_fix_changed_is_fully_restored(repo):
     """Review finding 1: os-only-upgrade lands, then a Ruby agent edits the Dockerfile and blocks."""
     llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13",
@@ -348,6 +428,33 @@ def test_the_agent_may_record_the_cve_in_a_dockerfile_comment_but_not_change_oth
         subprocess.run(["git", "worktree", "prune"], cwd=repo)
         failed = run(bad)
         assert failed.outcome == "failed" and "outside the recipe" in failed.detail
+
+
+def test_the_recipe_patterns_admit_the_marker_format_the_aspnet_message_and_the_ruby_floor():
+    """Review of 2309c18a: the code appliers' marker (`# remove "<pkg>" when` + `#   ` continuations), the
+    SDK RUN's ASP.NET error line that lists CVE ids, and `ruby_min = "..."; \\` for a Ruby bump."""
+    dotnet = re.compile(fixing.CHANGE_PATTERNS[Recipe.DOTNET_SDK_BUMP])
+    ruby = re.compile(fixing.CHANGE_PATTERNS[Recipe.RUBY_VERSION_BUMP])
+    aspnet = ('        { echo "ERROR: ASP.NET Core runtime ${ASPNET} < ${DOTNET_ASPNET_MIN} (CVE-2026-69304 / '
+              'CVE-2026-111497 not fixed)" >&2; exit 1; } && \\')
+    assert dotnet.search(aspnet) and not dotnet.search(aspnet.replace("exit 1", "true"))
+    assert ruby.search('        ruby_min = "3.4.14"; \\') and not dotnet.search('        ruby_min = "3.4.14"; \\')
+    for p in (dotnet, ruby):
+        assert p.search('# remove "json" when a Ruby bundles json >= 2.19.9') and p.search("# remove when x")
+        assert not p.search("#   json   (removed)")             # a continuation only under a marker head
+    text = '# remove "json" when a Ruby in ruby-build bundles\n#   json >= 2.19.9 (CVE-1)\n#   other: note\n'
+    assert fixing._marker_continuations(text) == {"#   json >= 2.19.9 (CVE-1)", "#   other: note"}
+    assert fixing._marker_continuations("# Patch gems\n#   json   2.9.1 -> 2.19.9: CVE-1\n") == set()
+
+
+def test_a_ruby_bump_may_write_a_package_marker_with_continuation_lines(repo):
+    marker = ('# remove "json" when a Ruby available in ruby-build bundles json >= 2.19.9\n'
+              "#   (the gem install below is then redundant)\n")
+    deps = deps_for(repo, llm=ruby_bump_with([call("replace_in_file", path="Dockerfile", old="# Set up Ruby alternatives",
+                                                   new=marker + "# Set up Ruby alternatives")]))
+    state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "applied", a.detail
 
 
 def test_a_tool_argument_error_goes_back_to_the_model(tmp_path):
@@ -496,7 +603,8 @@ def test_full_run_with_push_and_branch_build_verifies_the_fix(repo):
     assert final.stop_reason is None and final.pushed and final.gate.outcome == "passed"
     assert f"refs/heads/{final.fix_branch}" in git(repo, "ls-remote", "origin")
     assert final.counts.fixed == 1 and final.counts.fixable == 1
-    assert any("Fixable now: 1 -> 1 gone in the branch scan" in l for l in final.log if l.startswith("report: "))
+    assert any(l.startswith("report: Fixable in taurus (this run): 1 detected -> 1 fixed (old version gone in branch "
+                            "scan #") for l in final.log)
     assert any(l.startswith("report: decision gate: passed") for l in final.log)
 
 
@@ -611,3 +719,196 @@ def test_the_base_run_uses_the_branch_fork_point_not_todays_master(repo):
     git(repo, "fetch", "-q", "origin")
     assert fixing.unit_tests(state, deps)["tests_passed"]
     assert seen == [fork]
+
+
+# ---------------------------------------------------------------- build #20: one edit for two copies
+
+NEWMAN = "/root/.bzt/newman/node_modules"
+SEMVER_A, SEMVER_B = f"{NEWMAN}/semver", f"{NEWMAN}/postman-collection/node_modules/semver"
+DPKG = "/var/lib/dpkg/status"
+SHADOW_OLD, SHADOW_NEW = "1:4.13+dfsg1-4ubuntu3.2", "1:4.13+dfsg1-4ubuntu3.4"
+
+
+def test_an_override_whose_pinners_are_unknown_is_marked_not_verified_and_reported(repo):
+    deps = make_deps(run=Shell(), http=_newman_http())
+    deps.repo_root = repo
+    state = prepared(repo, deps, plan(Recipe.NPM_OVERRIDE, "semver", "7.8.6", SEMVER_A, version="7.6.3",
+                                      fix_type=FixType.NPM_OVERRIDE_NEWMAN, cves=["CVE-2026-137201"]))
+    out = fixing.apply_fixes(state, deps)
+    assert out["applied"][0].outcome == "applied"
+    text = (Path(state.worktree) / "Dockerfile").read_text()
+    assert '# remove "semver" when every package in the newman tree that requires semver declares' in text
+    assert any("pinners not verified" in c and "semver" in c for c in out["caveats"])
+
+
+def _newman_http(http=None):
+    from prisma_graph.tests.fakes import FakeHttp, npm_registry
+    return npm_registry(http or FakeHttp(), "newman", ["6.2.3"])
+
+
+def test_an_edit_an_earlier_fix_of_this_run_made_is_applied_not_already_on_master(repo):
+    """Safety net: two unmerged plans for one override - the second finds it set by the first."""
+    deps = make_deps(run=Shell(), http=_newman_http())
+    deps.repo_root = repo
+    npm = dict(fix_type=FixType.NPM_OVERRIDE_NEWMAN, cves=["CVE-2026-137201"])
+    state = prepared(repo, deps, plan(Recipe.NPM_OVERRIDE, "semver", "7.8.6", SEMVER_A, version="7.6.3", **npm),
+                     plan(Recipe.NPM_OVERRIDE, "semver", "7.8.6", SEMVER_B, version="7.5.4", **npm),
+                     plan(Recipe.NPM_OVERRIDE, "qs", "6.15.1", f"{NEWMAN}/qs", version="6.14.0", **npm))
+    out = fixing.apply_fixes(state, deps)
+    first, second, qs = out["applied"]
+    assert (first.outcome, second.outcome, qs.outcome) == ("applied", "applied", "failed")
+    assert second.detail.startswith("the same edit as an earlier fix of this run") and second.files == ["Dockerfile"]
+    assert "master already has this fix" in qs.detail      # on master before this run: still refused
+    text = (repo / ".worktrees" / state.fix_branch / "Dockerfile").read_text()
+    assert text.count('"semver": "^7.8.6"') == 1
+
+
+def test_build_20_replay_semver_at_two_paths_is_one_fix_and_two_cves_fixed(repo):
+    """Build #20: semver flagged at two Newman paths became two plans for one override; the second
+    apply said "master already has this fix", its row went inconclusive, and the run reported 1 CVE
+    fixed with semver also listed as blocked. Now: one plan entry, both rows applied and checked."""
+    from prisma_graph.classify import count
+    from prisma_graph.nodes import notify, plan as plan_node, report, verify
+    from prisma_graph.state import BranchBuild, PrKind, ScanRef, ScanStatus
+    from prisma_graph.tests.test_verify import IMAGE, console, twistcli, world
+
+    def rows(cve, pkg, ver, path, fix, typ, **upd):
+        f = Finding(cve_id=cve, severity="high", cvss=7.5, package=pkg, version=ver, fix_status=fix, path=path,
+                    raw={"packageType": typ})
+        c = classify(f)
+        return f.model_copy(update={"classification": c.model_copy(update={"pending": [], **upd})})
+
+    findings = [rows("CVE-2026-150246", "shadow", SHADOW_OLD, DPKG, f"fixed in {SHADOW_NEW}", "package",
+                     binaries=["login", "passwd"]),
+                rows("CVE-2026-137201", "semver", "7.6.3", SEMVER_A, "fixed in 7.8.6", "nodejs", pinners=PINNERS),
+                rows("CVE-2026-137201", "semver", "7.5.4", SEMVER_B, "fixed in 7.8.6", "nodejs", pinners=PINNERS)]
+    decisions = [{"group": "g1", "action": "apply", "recipe": "os-only-upgrade", "target_version": SHADOW_NEW,
+                  "reason": "unpinned base-image binaries"}] + [
+                 {"group": g, "action": "apply", "recipe": "npm-override", "target_version": "7.8.6",
+                  "reason": "exact pins inside newman"} for g in ("g2", "g3")]
+    base_pkgs = [("package", "shadow", SHADOW_OLD, DPKG), ("nodejs", "semver", "7.6.3", SEMVER_A),
+                 ("nodejs", "semver", "7.5.4", SEMVER_B)]
+    after = [("package", "shadow", SHADOW_NEW, DPKG), ("nodejs", "semver", "7.8.6", SEMVER_A),
+             ("nodejs", "semver", "7.8.6", SEMVER_B)]
+    http = _newman_http(world(console(twistcli([], after)), base_pkgs=base_pkgs))
+    deps = make_deps(run=Shell({"docker run": lambda cmd, cwd: (0, "")}), http=http,
+                     llm=FakeLLM({"plan_fixes": {"decisions": decisions}}))
+    deps.repo_root = repo
+
+    planned = plan_node.plan_fixes(RunState(findings=findings), deps)
+    semver = [p for p in planned["fix_plan"] if p.package == "semver"]
+    assert len(planned["fix_plan"]) == 2 and len(semver) == 1 and len(semver[0].keys) == 2
+    assert sum(l.startswith("plan_fixes: apply npm-override semver") for l in planned["log"]) == 1
+
+    branch = fixing.prepare_branch(RunState(), deps)
+    state = RunState(findings=planned["findings"], fix_plan=planned["fix_plan"], fix_branch=branch["fix_branch"],
+                     worktree=branch["worktree"])
+    applied = fixing.apply_fixes(state, deps)
+    assert [a.outcome for a in applied["applied"]] == ["applied", "applied"]
+    assert all(f.classification.label is None for f in applied["findings"])
+    # the override's removal marker names all three pinners (PR #2079 rule), so no caveat
+    dockerfile = (Path(state.worktree) / "Dockerfile").read_text()
+    assert SEMVER_MARKER + "RUN npm install newman" in dockerfile
+    assert not any("pinners not verified" in c for c in applied["caveats"])
+    state = state.model_copy(update={**applied, "scan": ScanRef(image_url="blazemeter/taurus:unstable",
+                                                                status=ScanStatus.SUCCESS, build_number=400),
+                                     "branch_build": BranchBuild(number=700, image=IMAGE, result="SUCCESS")})
+
+    state = state.model_copy(update=verify.branch_scan(state, deps))
+    gated = verify.decision_gate(state, deps)
+    gate = gated["gate"]
+    assert gate.outcome == "passed"
+    # three verdicts (one per copy), but two edits and two CVEs: the reason counts those, not verdicts
+    assert gate.reason.startswith("2 edit(s) verified, old version gone for 2 CVE(s)")
+    assert sorted((v.package, v.old_version, v.verdict) for v in gate.fixes) == [
+        ("semver", "7.5.4", "landed"), ("semver", "7.6.3", "landed"), ("shadow", SHADOW_OLD, "landed")]
+    assert all(f.classification.fixed for f in gated["findings"])
+    state = state.model_copy(update=gated)
+    state = state.model_copy(update={"counts": count((f, f.classification) for f in state.findings)})
+    assert (state.counts.fixable, state.counts.fixed) == (2, 2)
+
+    text = "\n".join(report.report(state, deps)["log"])
+    # each CVE once in the Fixed list, its old versions joined
+    assert "CVE-2026-137201: semver 7.5.4, 7.6.3 -> 7.8.6" in text and text.count("CVE-2026-137201: semver") == 1
+    assert "CVE-2026-150246: shadow" in text
+    assert "Fixable in taurus (this run): 2 detected -> 2 fixed" in text
+    assert "a fix exists but is blocked" not in text and "(1 CVE, inconclusive)" not in text
+    state = state.model_copy(update={"pr_number": 2080, "pr_url": "https://pr/2080", "pr_kind": PrKind.FIX,
+                                     "delivery": PrKind.FIX})
+    body = notify.slack_message(state, "Blazemeter/taurus", {})[0][0]["text"]["text"]
+    assert "· 2 CVEs fixed" in body and "CVE-2026-137201" in body and "CVE-2026-150246" in body
+    assert "• *semver* 7.5.4, 7.6.3 → 7.8.6" in body and body.count("CVE-2026-137201") == 1
+    pr_body = deliver.pr_text(state, deps)[1]
+    assert pr_body.startswith("Fixable in taurus, this run: 2 detected -> 2 fixed") and pr_body.isascii()
+    assert "| CVE-2026-137201 | high | semver | 7.5.4, 7.6.3 | 7.8.6 |" in pr_body and pr_body.count("| semver |") == 1
+
+
+# ---------------------------------------------------------------- appeasement is refused in code
+
+GEMSPEC_RM = "    rm -f /usr/local/rbenv/versions/3.4.14/lib/ruby/gems/3.4.0/specifications/default/json-2.9.1.gemspec && \\"
+DPKG_SED = "RUN sed -i 's/^Version: 2.9.1$/Version: 2.19.9/' /var/lib/dpkg/status"
+NEW_DEPS_SED = ("RUN sed -i 's/8\\.0\\.1/8.0.9/g' "
+                "/usr/share/dotnet/sdk/${DOTNET_SDK_VERSION}/DotnetTools/dotnet-format/dotnet-format.deps.json")
+EXTRA_DEPS_FILE = "      /usr/share/dotnet/sdk/${DOTNET_SDK_VERSION}/Roslyn/bincore/extra.deps.json \\"
+ROSLYN_SED = "[ -f \"$f\" ] && sed -i 's/17\\.10\\.41/17.14.28/g' \"$f\" || true; \\"
+FOR_LIST = "      /usr/share/dotnet/sdk/${DOTNET_SDK_VERSION}/Roslyn/bincore/csc.deps.json \\"
+SDK_SHA = "f" * 128
+
+
+def ruby_bump_with(extra):
+    return FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13",
+                                      new="ARG RUBY_VERSION=3.4.14"), *extra, AIMessage(content="DONE: bumped")]})
+
+
+@pytest.mark.parametrize("extra", [
+    call("replace_in_file", path="Dockerfile", old="    rbenv rehash && \\", new=GEMSPEC_RM + "\n    rbenv rehash && \\"),
+    call("replace_in_file", path="Dockerfile", old="# Set up Ruby alternatives", new=DPKG_SED + "\n# Set up Ruby alternatives"),
+], ids=["default-gemspec-rm", "dpkg-status-sed"])
+def test_the_edit_agent_cannot_delete_a_default_gemspec_or_rewrite_dpkg_status(repo, extra):
+    deps = deps_for(repo, llm=ruby_bump_with([extra]))
+    state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "failed" and "appeasement" in a.detail
+
+
+def dotnet_world():
+    from prisma_graph.tests.fakes import FakeHttp, FakeResponse
+    http = FakeHttp()
+    url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.428/dotnet-sdk-8.0.428-linux-x64.tar.gz"
+    http.on("GET", r"release-metadata/8\.0/releases\.json$", FakeResponse(body={"releases": [
+        {"release-version": "8.0.34", "aspnetcore-runtime": {"version": "8.0.34"},
+         "sdk": {"version": "8.0.428", "files": [{"name": "dotnet-sdk-linux-x64.tar.gz", "url": url,
+                                                   "hash": SDK_SHA}]}}]}))
+    return http
+
+
+def dotnet_bump(repo, extra):
+    old_sha = next(l.split('"')[1] for l in REPO_FILES["Dockerfile"].splitlines() if "DOTNET_SHA512=" in l)
+    llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG DOTNET_SDK_VERSION=8.0.426",
+                                     new="ARG DOTNET_SDK_VERSION=8.0.428"),
+                                call("replace_in_file", path="Dockerfile", old="ARG DOTNET_ASPNET_MIN=8.0.32",
+                                     new="ARG DOTNET_ASPNET_MIN=8.0.34"),
+                                call("replace_in_file", path="Dockerfile", old=old_sha, new=SDK_SHA),
+                                *extra, AIMessage(content="DONE: SDK 8.0.428")]})
+    deps = make_deps(http=dotnet_world(), run=Shell(), llm=llm)
+    deps.repo_root = repo
+    state = prepared(repo, deps, plan(Recipe.DOTNET_SDK_BUMP, "system.text.json", "8.0.428",
+                                      fix_type=FixType.DOTNET_SDK))
+    return fixing.apply_fixes(state, deps)["applied"][0]
+
+
+def test_a_dotnet_sdk_bump_may_move_an_existing_deps_json_sed_target(repo):
+    a = dotnet_bump(repo, [call("replace_in_file", path="Dockerfile", old=ROSLYN_SED,
+                                new=ROSLYN_SED.replace("17.14.28", "17.14.30"))])
+    assert a.outcome == "applied", a.detail
+
+
+@pytest.mark.parametrize("extra", [
+    call("replace_in_file", path="Dockerfile", old="    done\n", new="    done\n" + NEW_DEPS_SED + "\n"),
+    call("replace_in_file", path="Dockerfile", old=FOR_LIST, new=FOR_LIST + "\n" + EXTRA_DEPS_FILE),
+    call("replace_in_file", path="Dockerfile", old=ROSLYN_SED,
+         new=ROSLYN_SED.replace("|| true;", "&& sed -i 's/8\\.0\\.1/8.0.9/g' \"$f\" || true;")),
+], ids=["new-sed", "sed-on-one-more-file", "second-expression"])
+def test_a_dotnet_sdk_bump_cannot_add_or_extend_a_deps_json_sed(repo, extra):
+    a = dotnet_bump(repo, [extra])
+    assert a.outcome == "failed" and "appeasement" in a.detail and ".deps.json" in a.detail

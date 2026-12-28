@@ -180,8 +180,19 @@ def test_rebuild_clearable_findings_get_an_r_only_pr_with_advice_never_a_trigger
     for state in (RunState(counts=counts(r=3)), RunState(gate=failed_gate(), counts=counts(r=3))):
         out = decide(state)
         assert out["delivery"] is PrKind.R_ONLY
-        assert "never triggers" in out["republish_note"] and "v1.16.40" in out["republish_note"]
+        assert "v1.16.40" in out["republish_note"] and "do not republish now" in out["republish_note"]
     assert all(a[0] in ("fetch", "tag") for a in calls)
+    monkeypatch.setattr(deliver.gitops, "git", lambda *a, **k: "")
+    assert "never triggers" in decide(RunState(counts=counts(r=3)))["republish_note"]
+
+
+def test_a_release_tag_on_master_drops_the_republish_advice_even_for_critical_findings(monkeypatch):
+    """SKILL.md: on a release tag the publish job never rebuilds `unstable` - do not recommend a republish."""
+    monkeypatch.setattr(deliver.gitops, "git", lambda run, cwd, *a, **k: "v1.16.40\n" if a[0] == "tag" else "")
+    note = decide(RunState(counts=counts(r=1), findings=[finding("CVE-5", label=Label.REBUILD_CLEARABLE,
+                                                                sev="critical")]))["republish_note"]
+    assert "do not republish now" in note and "v1.16.40" in note
+    assert "consider asking" not in note and "taurus-community-master" not in note
 
 
 def test_no_republish_advice_without_a_pr():
@@ -333,7 +344,7 @@ def fix_state(**kw):
     base = dict(delivery=PrKind.FIX, delivery_branch="CVE-fixes_2026-12-04", fix_branch="CVE-fixes_2026-12-04",
                 gate=passed_gate(), counts=counts(x=2, y=1), findings=findings,
                 branch_build=BranchBuild(number=700, result="SUCCESS"),
-                review_note="reviewed by `review_fix` on m (2 turns): 0 comment(s)")
+                review_note="reviewed by `review_fix` on m (2 turns): 0 comment(s)", recheck="done")
     return RunState(**{**base, **kw})
 
 
@@ -439,13 +450,17 @@ def test_the_fix_pr_body_is_short_ascii_and_in_words():
     title, body = sent["title"], sent["body"]
     assert title == "CVE fixes - 2026-12-04" and sent["base"] == "master" and sent["head"] == "CVE-fixes_2026-12-04"
     body.encode("ascii")
-    assert body.startswith("3 CVEs in the scan. Fixable now: 1 -> 1 gone in the branch scan (build #700): "
-                           "1 by this run's fix.")
+    # SKILL.md step 15: the fixable-in-taurus headline first (distinct CVEs, the deferred one stays in it),
+    # the raw total only as the closing reconciliation line
+    assert body.startswith("Fixable in taurus, this run: 2 detected -> 1 fixed (old version gone in branch scan #700)\n")
     assert "| CVE-1 | high | urllib3 | 2.8.0 | 2.9.0 | this PR - gone in branch build #700 |" in body
-    assert "Not fixable now: 2" in body
-    assert "| Only a new major version has the fix, and it would break taurus or a tool | 1 |" in body
-    assert "| JMeter / Gatling bundled jars (out of scope) | 1 |" in body
-    assert "fixable" not in body.split("Not fixable now")[1].replace("Not fixable", "")
+    assert "Fixable but did not land this run (1):\n- major-jump: ruby (1 CVE)" in body
+    # not actionable is Z only: the deferred major jump is not counted again there
+    assert "Not actionable in this repo (monitor only): 1\n" in body
+    assert "| JMeter / Gatling bundled jars (out of scope) | 1 |" in body and "Only a new major version" not in body
+    assert "Criticals this run: the only one is monitor-only JMeter/Gatling (tika)" in body
+    assert body.rstrip().splitlines()[-1].startswith("(Raw scan rows, reconciliation only: baseline 3 -> branch 2.")
+    assert "in the scan" not in body.splitlines()[0]
     assert not any(f" {letter} " in body for letter in ("X", "Y", "R", "Z"))
     assert len(body.splitlines()) < 30
 
@@ -457,6 +472,7 @@ def test_r_only_and_notes_only_bodies_never_claim_verification():
     title, body = deliver.pr_text(r_state, deps)
     assert title.startswith("Republish to clear rebuild-clearable CVEs")
     assert "CVE-5 openssl 1.0: published 12-03" in body and "no branch-build verification" in body
+    assert "expected to clear the 1 rebuild-clearable CVE below" in body
     assert "CVE-fixes_2026-12-03` stays pushed and unmerged" in body
     lesson = Lesson(kind="lesson", summary="bump both copies → always", new_text="x")
     title, body = deliver.pr_text(RunState(delivery=PrKind.NOTES_ONLY, counts=counts(), lesson=lesson,
@@ -540,7 +556,9 @@ def test_report_lists_out_of_scope_manual_and_summary():
     assert "Not fixable now - a fix exists but is blocked (1 CVEs):" in text
     assert "ruby (1 CVE, major-jump): Only a new major version has the fix" in text
     assert "Not fixable in this repo: 1 (monitor only); criticals this run: 1 finding (jmeter-gatling)" in text
-    assert "report: 3 CVEs in the scan. Fixable now: 1 -> 1" in text
+    # SKILL.md step 19's headline: distinct CVEs, the deferred ruby CVE stays in X; the raw total never leads
+    assert "report: Fixable in taurus (this run): 2 detected -> 1 fixed (old version gone in branch scan #700)\n" in text
+    assert "in the scan" not in text and "not re-checked" not in text
 
 
 def test_report_says_what_to_change_for_a_broken_step():
@@ -606,8 +624,7 @@ def test_the_fix_pr_body_says_why_each_blocked_fix_waits_and_what_can_be_removed
                          evidence="Node 22.24.0 bundles npm 10.9.9 | glob ^10.5.0"),
               PruneCheck(line=292, marker=" remove when ruby bundles json", verdict="not-met")]
     body = deliver.pr_text(fix_state(findings=findings, prune_checks=checks), deps_for())[1]
-    assert "| Only a new major version has the fix, and it would break taurus or a tool | 1 | urwid (1): urwid 4 " \
-           "drops modules bzt/modules/console.py imports |" in body
+    assert "- major-jump: urwid (1 CVE): urwid 4 drops modules bzt/modules/console.py imports" in body
     assert "- base Dockerfile line 64: TODO: remove upgrade of npm to npm@11 when glob >= 10.5.0 - Node 22.24.0 " \
            "bundles npm 10.9.9 / glob ^10.5.0" in body
     assert "line 292" not in body and body.isascii()
@@ -629,10 +646,10 @@ def test_every_blocked_package_is_named_and_evidence_gives_the_reason_without_a_
             for i in range(3)]
     rows += [finding(f"CVE-{p}", label=Label.UPSTREAM_NOT_BUNDLED, pkg=p, detail=f"npm bundles {p}")
              for p in ("glob", "minimatch", "undici", "zlib")]
-    detail = deliver._blocked_detail(fix_state(findings=[finding("CVE-1", fixed=True)] + rows))
-    cell = detail["Waiting for an upstream release to bundle the fix (npm and similar)"]
-    assert cell.startswith("tar (3): npm 11.21.3 still bundles tar; glob (1): npm bundles glob;")
-    assert cell.endswith("undici (1); zlib (1)")                   # reasons capped, names never
+    body = deliver.pr_text(fix_state(findings=[finding("CVE-1", fixed=True)] + rows), deps_for())[1]
+    assert "Fixable but did not land this run (7):\n- upstream-not-bundled: tar (3 CVEs): npm 11.21.3 still bundles " \
+           "tar\n- upstream-not-bundled: glob (1 CVE): npm bundles glob\n" in body
+    assert "- upstream-not-bundled: zlib (1 CVE): npm bundles zlib" in body      # every package with its reason
     assert deliver._cut("one two three four", 9) == "one two..."
 
 
@@ -665,3 +682,223 @@ def test_next_steps_are_numbered_from_one_and_need_a_pr_to_mention_a_merge():
     # an R-only PR without a lesson does not claim to carry one
     r_only = _steps(fix_state(gate=failed_gate(), delivery=PrKind.R_ONLY, pr_number=8))
     assert "carries the lesson" not in r_only[0] and r_only[1].startswith("1. Merge PR #8")
+
+
+# ---------------------------------------------------------------- reporting truth
+
+def test_a_failed_gate_lists_no_fixed_cve_and_says_the_landed_fixes_did_not_ship():
+    glob = verdict("not-landed").model_copy(update={"package": "glob", "cves": ["CVE-7"], "old_version": "10.4.5",
+                                                    "target_version": "10.5.0", "group": "g7"})
+    state = fix_state(gate=GateResult(outcome="failed", fixes=[verdict(), glob], reason="glob 10.4.5 still installed"),
+                      findings=[finding("CVE-1"), finding("CVE-7", label=Label.NOT_LANDED, pkg="glob")],
+                      delivery=None, counts=counts(x=2, y=0))
+    text = "\n".join(report.summary(state, deps_for()))
+    assert ("Fixable in taurus (this run): 2 detected -> 0 fixed (the decision gate failed: fixes for 1 CVE were "
+            "attempted and ship in no PR)") in text
+    assert "Fixed: none - the decision gate failed, so no fix ships" in text
+    assert "Attempted, did not ship (landed in the rejected branch build #700, not in any PR):" in text
+    assert text.count("CVE-1: urllib3") == 1 and "Fixed (in PR" not in text
+    assert "CVE-7: glob - not-landed" in text and "unlabelled" not in text
+
+
+def test_a_landed_cve_with_another_copy_still_open_is_not_listed_as_fixed():
+    state = fix_state()
+    state.findings.append(finding("CVE-1", pkg="requests"))
+    assert "Fixed (in PR" not in "\n".join(report.summary(state, deps_for()))
+
+
+def test_one_rebuild_copy_and_one_major_jump_copy_of_a_cve_is_not_r_anywhere():
+    """SKILL.md: R is what a rebuild actually clears; the major-jump copy keeps the CVE open."""
+    from prisma_graph.classify import count
+    from prisma_graph.outcomes import outcomes
+    rows = [finding("CVE-5", label=Label.REBUILD_CLEARABLE, pkg="libx", sev="critical"),
+            finding("CVE-5", label=Label.MAJOR_JUMP, pkg="jackson")]
+    state = RunState(findings=rows, counts=count((f, f.classification) for f in rows), recheck="done")
+    assert state.counts.rebuild_clearable == 0 and outcomes(state).rebuild == 0
+    out = decide(state)
+    assert out["delivery"] is None and out["republish_note"] == ""          # no R-only PR
+    text = "\n".join(report.summary(state, deps_for()))
+    assert "Rebuild-clearable" not in text
+    assert "Rebuild-clearable" not in "\n".join(outcomes(state, use_scan=False).summary_lines())   # the PR agrees
+
+
+def test_counts_that_were_never_re_checked_are_labelled_in_the_report():
+    state = RunState(findings=fix_state().findings, counts=counts(x=2), stop_reason="osv_recheck failed: down")
+    assert "(counts not re-checked: the run stopped before the pre-PR re-check)" in \
+        "\n".join(report.report(state, deps_for())["log"])
+
+
+# ---------------------------------------------------------------- step-6 lessons: met removal conditions, re-check
+
+def met_check():
+    from prisma_graph.state import PruneCheck
+    return PruneCheck(line=64, marker=" remove the npm@11 upgrade when Node 22's npm bundles glob >= 10.5.0",
+                      cves=["CVE-7"], verdict="met", evidence="Node 22.24.0 ships npm 10.9.9 with glob ^10.5.0",
+                      sources=["https://nodejs.org/dist/index.json"])
+
+
+def test_a_met_removal_condition_is_a_lesson_and_a_notes_only_pr_when_nothing_was_fixed(repo):
+    """SKILL.md step 6: a recorded condition already met is a lesson reachable with nothing fixed;
+    with R = 0 it is a notes-only PR, with R > 0 the R-only PR carries it - one PR either way."""
+    from prisma_graph.state import PruneCheck
+    llm = FakeLLM({"write_lesson": lesson_answer(summary="the npm@11 upgrade can go", heading="## OS packages",
+                                                 new_text="### npm@11 upgrade\nNode 22's npm bundles glob 10.5.0: "
+                                                          "remove the upgrade.")})
+    state = RunState(counts=counts(r=0), prune_checks=[met_check(), PruneCheck(line=9, marker="m", verdict="not-met")])
+    out = deliver.write_lesson(state, deps_for(llm=llm))
+    sent = llm.calls[0][1][1][1]
+    assert "temporary_fixes_whose_removal_condition_is_met" in sent and "glob ^10.5.0" in sent
+    assert "rejected_by" not in sent and '"m"' not in sent                  # a not-met check is not a fact
+    state = state.model_copy(update=out)
+    decided = decide(state)
+    assert decided["delivery"] is PrKind.NOTES_ONLY and "no_pr_note" not in decided
+    assert decide(state.model_copy(update={"counts": counts(r=1)}))["delivery"] is PrKind.R_ONLY
+    state = deliver_steps(state.model_copy(update=decided), deps_for(repo, allow=["git_push", "pull_request"]))
+    assert state.delivery_branch == "CVE-notes_2026-12-04" and state.lesson.applied
+    assert "### npm@11 upgrade" in git(repo, "show", f"origin/{state.delivery_branch}:{deliver.LESSONS_REL}")
+
+
+def test_a_met_removal_condition_already_in_the_lessons_is_not_given_again(tmp_path, monkeypatch):
+    """prune_check is report-only, so a met marker stays met every run: once lessons_learned.md records
+    its condition (and its package, when the marker names one) no notes-only PR is opened for it again."""
+    from prisma_graph.state import PruneCheck
+    lessons = tmp_path / "lessons_learned.md"
+    lessons.write_text("## OS packages\n\n### npm@11 upgrade\nThe condition \"Node 22's npm bundles\n"
+                       "`glob` >= 10.5.0\" is met: remove the upgrade.\n")
+    monkeypatch.setattr(deliver, "LESSONS", lessons)
+    llm = FakeLLM({})
+    out = deliver.write_lesson(RunState(counts=counts(r=0), prune_checks=[met_check()]), deps_for(llm=llm))
+    assert llm.calls == [] and "lesson" not in out
+    assert "already in lessons_learned.md, not given again: line 64" in out["log"][0]
+    assert decide(RunState(counts=counts(r=0), prune_checks=[met_check()]).model_copy(update=out))["delivery"] is None
+    # a quoted package must be recorded too, and every marker of a block
+    text = lessons.read_text()
+    assert deliver.recorded(' remove "glob" when Node 22\'s npm bundles glob >= 10.5.0', text + " glob")
+    assert not deliver.recorded(' remove "semver" when Node 22\'s npm bundles glob >= 10.5.0', text)
+    assert not deliver.recorded(met_check().marker + " / remove x when y holds.", text)
+    assert not deliver.recorded(" remove when something else happens", text)
+    # the condition and the package must be recorded in the same `### ` entry
+    split = ("## OS packages\n\n### glob\nglob is bundled.\n\n### npm@11 upgrade\nThe condition \"Node 22's npm "
+             "bundles >= 10.5.0\" is met.\n")
+    marker = ' remove "glob" when Node 22\'s npm bundles >= 10.5.0'
+    assert not deliver.recorded(marker, split)
+    assert deliver.recorded(marker, split.replace("is met.", "is met: remove the glob fix."))
+    # text outside every `### ` entry (a section intro) records nothing
+    assert not deliver.recorded(marker, "## glob: Node 22's npm bundles >= 10.5.0\n")
+
+
+def test_a_misclassification_found_at_the_pre_pr_recheck_reaches_the_lesson_step():
+    llm = FakeLLM({"write_lesson": lesson_answer(summary="the feed's esm pocket hides a security fix")})
+    wrong = ["libfoo 1.0-1 (CVE-8): first pass: not actionable (category none); re-check: fixable - released in "
+             "noble-security 1.0-1ubuntu0.1"]
+    out = deliver.write_lesson(RunState(counts=counts(), recheck_misclassified=wrong), deps_for(llm=llm))
+    sent = llm.calls[0][1][1][1]
+    assert "misclassified_found_at_the_pre_pr_recheck" in sent and "noble-security" in sent
+    assert out["lesson"].summary == "the feed's esm pocket hides a security fix"
+
+
+def test_a_lesson_step_that_declines_leaves_no_pr():
+    """Timing (a fix published between the two passes) or a condition the marker already carries
+    is not a lesson: the model declines, and a run with nothing fixed and R = 0 opens no PR."""
+    llm = FakeLLM({"write_lesson": {"decision": "none", "why": "timing: published after the first pass"}})
+    state = RunState(counts=counts(r=0), prune_checks=[met_check()],
+                     recheck_misclassified=["libfoo 1.0-1 (CVE-8): first pass: not actionable; re-check: fixable"])
+    out = deliver.write_lesson(state, deps_for(llm=llm))
+    assert "lesson" not in out and "caveats" not in out and len(llm.calls) == 1
+    assert decide(state.model_copy(update=out))["delivery"] is None
+    assert "timing" in deliver.LESSON_SYSTEM and "removal condition" in deliver.LESSON_SYSTEM
+
+
+def test_an_undelivered_lesson_prints_its_full_text_in_the_report():
+    """SKILL.md step 15: when the push fails, the lesson text itself must survive in the console."""
+    lesson = Lesson(kind="lesson", summary="bump both urllib3 copies", heading="## Python",
+                    old_text="### Old entry\nold rule\n", new_text="### Old entry\nBump both copies.\nRe-check: x.")
+    state = RunState(findings=[finding("CVE-1")], counts=counts(), recheck="done", lesson=lesson,
+                     delivery=PrKind.NOTES_ONLY, delivery_error="push_delivery failed: rejected")
+    text = "\n".join(report.summary(state, deps_for()))
+    assert "bump both urllib3 copies (NOT delivered" in text and "section: ## Python" in text
+    assert "      old rule" in text and "      Bump both copies." in text and "      Re-check: x." in text
+    # delivered: the summary line only
+    done = state.model_copy(update={"lesson": lesson.model_copy(update={"applied": True}), "pr_number": 9,
+                                    "pr_url": "https://x/9", "delivery_error": None})
+    text = "\n".join(report.summary(done, deps_for()))
+    assert "Lesson recorded: bump both urllib3 copies" in text and "Bump both copies." not in text
+
+
+# ---------------------------------------------------------------- the PR body (SKILL.md step 15)
+
+def test_an_r_only_body_states_the_count_in_words_and_lists_every_finding_or_says_how_many_more():
+    rows = [finding(f"CVE-R{i:03}", label=Label.REBUILD_CLEARABLE, pkg=f"lib{i}", detail="published after the build")
+            for i in range(30)]
+    body = deliver.pr_text(RunState(delivery=PrKind.R_ONLY, counts=counts(x=30, r=30), findings=rows,
+                                    recheck="done"), deps_for())[1]
+    assert "expected to clear the 30 rebuild-clearable CVEs below" in body
+    assert all(f"- CVE-R{i:03} lib{i} 1.0" in body for i in range(30))          # no silent cut at 25
+    assert "- rebuild-clearable: 30 CVEs, listed above" in body
+    many = [finding(f"CVE-M{i:03}", label=Label.REBUILD_CLEARABLE, pkg=f"m{i}") for i in range(deliver.R_LIST_CAP + 5)]
+    body = deliver.pr_text(RunState(delivery=PrKind.R_ONLY, counts=counts(r=len(many)), findings=many), deps_for())[1]
+    assert "- ... and 5 more (see the run report)" in body
+
+
+def test_a_body_over_githubs_limit_is_cut_with_a_note():
+    rows = [finding(f"CVE-B{i:04}", label=Label.MAJOR_JUMP, pkg=f"pkg{i}", note="plan: " + "why " * 60)
+            for i in range(400)]
+    body = deliver.pr_text(fix_state(findings=fix_state().findings + rows), deps_for())[1]
+    assert len(body) <= deliver.GITHUB_BODY_MAX and body.endswith("the run report has the rest)\n")
+
+
+def test_criticals_that_are_not_jmeter_gatling_are_named():
+    rows = fix_state().findings + [finding("CVE-C", label=Label.MAJOR_JUMP, pkg="jackson", sev="critical")]
+    body = deliver.pr_text(fix_state(findings=rows), deps_for())[1]
+    assert "Criticals this run: 2; not monitor-only JMeter/Gatling: CVE-C jackson 1.0 (major-jump)." in body
+    assert "Criticals this run: none." in deliver.pr_text(fix_state(findings=fix_state().findings[:2]), deps_for())[1]
+
+
+def test_inconclusive_feed_lookups_manual_items_and_review_decisions_are_in_the_body():
+    from prisma_graph.state import Evidence, Pending, ReviewComment
+    feed = Evidence(kind=Pending.UBUNTU_FEED, verdict="inconclusive", detail="did not resolve")
+    stuck = finding("CVE-U", label=Label.NO_RELEASED_PATCH, bucket=Bucket.NOT_ACTIONABLE, pkg="krb5")
+    stuck.classification.evidence = [feed]
+    resolved = finding("CVE-V", label=Label.NO_RELEASED_PATCH, bucket=Bucket.NOT_ACTIONABLE, pkg="perl")
+    resolved.classification.evidence = [feed, Evidence(kind=Pending.UBUNTU_FEED, verdict="no-fix", detail="needed")]
+    dotnet = finding("CVE-D", label=Label.DOTNET_NO_SERVICING, bucket=Bucket.NOT_ACTIONABLE, pkg="Pkcs")
+    csv = finding("CVE-S", label=Label.MAJOR_JUMP, pkg="csv-parse",
+                  note="suppression candidate (lessons_learned.md: csv-parse); plan: 4 -> 7 breaks Newman")
+    review = [ReviewComment(id="1", file="Dockerfile", line=9, severity="critical", issue="marker names the wrong parent",
+                            decision="keep", justification="newman pins it exactly; the marker is right"),
+              ReviewComment(id="2", file="Dockerfile", severity="important", issue="wrap the line", decision="change",
+                            justification="house style", outcome="applied (ok)"),
+              ReviewComment(id="3", file="Dockerfile", severity="minor", issue="a nit", decision="keep")]
+    state = fix_state(findings=fix_state().findings + [stuck, resolved, dotnet, csv], review=review,
+                      review_verdict="not-ready", review_summary="the marker looks wrong")
+    body = deliver.pr_text(state, deps_for())[1]
+    assert "Caveat on the counts: 1 of 2 Ubuntu feed lookups stayed INCONCLUSIVE" in body
+    assert "The following CVEs require manual intervention" in body
+    assert "- CVE-D (high): Pkcs 1.0 - dotnet-no-servicing" in body
+    assert "- CVE-S (high): csv-parse 1.0 - suppression candidate" in body
+    assert "- Kept as is [critical] Dockerfile:9: marker names the wrong parent - newman pins it exactly" in body
+    assert "- Applied [important] Dockerfile: wrap the line - house style" in body and "a nit" not in body
+    assert "- The reviewer judged the commit not ready to merge: the marker looks wrong." in body
+
+
+def test_a_fix_the_gate_rejected_is_not_landed_with_its_reason_in_an_r_only_body():
+    landed_then_rejected = GateResult(outcome="failed", fixes=[verdict(), verdict("not-landed").model_copy(
+        update={"package": "glob", "cves": ["CVE-7"], "group": "g7"})], reason="glob still installed")
+    rows = [finding("CVE-1"), finding("CVE-7", label=Label.NOT_LANDED, pkg="glob", note="glob still installed"),
+            finding("CVE-5", label=Label.REBUILD_CLEARABLE, pkg="openssl")]
+    body = deliver.pr_text(RunState(delivery=PrKind.R_ONLY, counts=counts(x=3, r=1), gate=landed_then_rejected,
+                                    findings=rows, recheck="done"), deps_for())[1]
+    assert "Fixable in taurus, this run: 3 detected -> 0 fixed (the decision gate failed" in body
+    assert "Fixable but did not land this run (3):" in body
+    assert "- not-landed: urllib3 (1 CVE): landed in the branch the decision gate rejected; ships in no PR" in body
+    assert "- not-landed: glob (1 CVE): glob still installed" in body
+
+
+def test_the_report_gives_each_not_landed_row_a_detail_and_the_merge_step_the_total_change():
+    state = fix_state(findings=fix_state().findings + [finding("CVE-7", label=Label.NOT_LANDED, pkg="glob",
+                                                              note="branch build #700 still has 10.4.5")],
+                      pr_number=42)
+    text = "\n".join(report.summary(state, deps_for()))
+    assert "CVE-7: glob - not-landed\n      branch build #700 still has 10.4.5" in text
+    assert "1. Review and merge PR #42 (fixed versions verified gone in branch scan #700; total change: 4 -> 0 " \
+           "scan rows)" in text

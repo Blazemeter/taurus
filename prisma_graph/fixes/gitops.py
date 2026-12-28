@@ -121,7 +121,97 @@ def guard_diff(run, worktree: Path, allowed: Sequence[str], max_lines: int = 400
     changed = sum(1 for l in text.splitlines() if l[:1] in "+-" and not l.startswith(("+++", "---")))
     if changed > max_lines:
         violations.append(f"the diff changes {changed} lines (budget {max_lines})")
+    for f in files:
+        if Path(f).name.startswith("Dockerfile") and f not in untracked:
+            violations += appeasement(changed_lines(run, worktree, f))
     return violations
+
+
+HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def instructions(text: str) -> dict:
+    """{line number: the whole Dockerfile instruction holding it}: continuation lines (ending in
+    a backslash) are joined, comment lines inside a continued RUN belong to it, a top-level
+    comment is its own."""
+    lines, out, block, cont = text.splitlines(), {}, [], False
+    for n, line in enumerate(lines, 1):
+        block.append(n)
+        if cont and line.strip().startswith("#"):
+            continue
+        cont = line.rstrip().endswith("\\")
+        if not cont:
+            out.update(dict.fromkeys(block, " ".join(lines[i - 1].strip() for i in block)))
+            block = []
+    out.update(dict.fromkeys(block, " ".join(lines[i - 1].strip() for i in block)))
+    return out
+
+
+def changed_lines(run, worktree: Path, rel: str) -> List[tuple]:
+    """(sign, line, its instruction) for every non-blank line of `rel` changed against HEAD:
+    '-' lines with their instruction on HEAD, '+' lines with theirs in the worktree."""
+    old = instructions(git(run, worktree, "show", f"HEAD:{rel}", check=False))
+    new = instructions((worktree / rel).read_text() if (worktree / rel).exists() else "")
+    out, o, n = [], 0, 0
+    for l in git(run, worktree, "diff", "-U0", "HEAD", "--", rel).splitlines():
+        m = HUNK.match(l)
+        if m:
+            o, n = int(m.group(1)), int(m.group(2))
+        elif l.startswith(("+++", "---")):
+            continue
+        elif l[:1] == "-":
+            if l[1:].strip():
+                out.append(("-", l[1:], old.get(o, l[1:])))
+            o += 1
+        elif l[:1] == "+":
+            if l[1:].strip():
+                out.append(("+", l[1:], new.get(n, l[1:])))
+            n += 1
+    return out
+
+
+# Scanner appeasement (SKILL.md category 2, the Ruby section, step 15: "a presence test cannot
+# detect appeasement (gemspec deletion, .deps.json or dpkg sed); those stay governed by the
+# existing rules"): the rules in code, on every added Dockerfile line of a fix or a review edit.
+DEFAULT_GEMSPEC = re.compile(r"specifications/default|default\S*\.gemspec")
+REMOVES = re.compile(r"\b(?:rm|mv|unlink|shred)\b|-delete\b|File\.(?:delete|unlink)|FileUtils\.(?:rm|mv)")
+DEPS_JSON = re.compile(r"[\w*/}-]\.deps\.json")            # a path, not the words ".deps.json" in prose
+DPKG_STATUS = re.compile(r"/var/lib/dpkg/status")
+WRITES = re.compile(r"\bsed\b[^|;&]*\s-[a-zA-Z]*i|--in-place|\bperl\b[^|;&]*\s-[a-zA-Z]*i|\bawk\b[^|;&]*inplace"
+                    r"|\bpython3?\b[^|;&]*\s-c\b|\bruby\b[^|;&]*\s-[a-zA-Z]*i|\btee\b|\btruncate\b|\bdd\b"
+                    r"|\b(?:cp|mv|install)\b[^|;&]*(?:deps\.json|dpkg/status)|(?<![0-9&])>>?\s*[\"']?[/$]")
+VERSION = re.compile(r"\d+(?:\\?\.\d+)+")
+
+
+def _shape(line: str) -> str:
+    """A line with its version numbers blanked: two lines of the same shape differ only in versions."""
+    return VERSION.sub("V", line).strip()
+
+
+def appeasement(lines: List[tuple]) -> List[str]:
+    """Violations among the added lines (changed_lines() of a Dockerfile):
+    - a removal in an instruction that names a default gemspec (never delete
+      specifications/default/<gem>-<old>.gemspec: Prisma goes quiet while the old stdlib code runs);
+    - any added line in an instruction that writes /var/lib/dpkg/status (the Firefox sed is the
+      pattern not to repeat; a new one is a gated manual last resort, never a fix);
+    - an added line in an instruction that edits a .deps.json in place, unless it is an existing
+      line with only its versions changed: the SDK bump re-check (SKILL.md .NET step 3) deletes a
+      dead sed or moves its target, it never adds a sed or extends one (step 4, category 2)."""
+    removed = {_shape(t) for s, t, _ in lines if s == "-"}
+    out = []
+    for sign, text, inst in lines:
+        if sign != "+" or text.strip().startswith("#"):
+            continue
+        short = text.strip()[:80]
+        if DEFAULT_GEMSPEC.search(inst) and REMOVES.search(text):
+            out.append(f"appeasement: '{short}' removes a Ruby default gemspec (never delete "
+                       "specifications/default/<gem>-<old>.gemspec)")
+        elif DPKG_STATUS.search(inst) and WRITES.search(inst):
+            out.append(f"appeasement: '{short}' is in a step that rewrites /var/lib/dpkg/status")
+        elif DEPS_JSON.search(inst) and WRITES.search(inst) and _shape(text) not in removed:
+            out.append(f"appeasement: '{short}' adds to a .deps.json in-place edit (only a version change "
+                       "of an existing sed line is allowed)")
+    return out
 
 
 def commit_with_message(run, worktree: Path, files: Sequence[str], message: str) -> str:

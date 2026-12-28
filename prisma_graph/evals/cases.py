@@ -373,14 +373,15 @@ def _prune_case(name: str, condition: str, want: str, args: str = "ARG RUBY_VERS
 JUDGE_BUILD = MasterBuild(number=14950, started_at="2099-03-01T10:00:00+00:00", finished_at="2099-03-01T10:30:00+00:00")
 
 
-def _judge_row(label, verdict, detail, sources=()):
+def _judge_row(label, verdict, detail, sources=(), missing=False):
     return Finding(cve_id="CVE-2099-0007", severity="high", package="tar", version="1.35+dfsg-3build1",
                    path="", fix_status="fixed in 1.35+dfsg-3ubuntu0.1", classification=Classification(
                        bucket=Bucket.FIXABLE, category="4", label=label, fix_type=FixType.OS_PACKAGE,
                        fixed_versions=["1.35+dfsg-3ubuntu0.1"], evidence=[
                            Evidence(kind=Pending.UBUNTU_FEED, verdict="released",
                                     detail="noble-security has 1.35+dfsg-3ubuntu0.1"),
-                           Evidence(kind=Pending.R_GATE, verdict=verdict, detail=detail, sources=list(sources))]))
+                           Evidence(kind=Pending.R_GATE, verdict=verdict, detail=detail, sources=list(sources),
+                                    missing=missing)]))
 
 
 JUDGE_CASES = [
@@ -393,7 +394,7 @@ JUDGE_CASES = [
     ("judge_failed_lookup", "inconclusive", _judge_row(
         Label.INCONCLUSIVE, "inconclusive",
         "gate failed: TimeoutError: Launchpad did not answer; the publish date of 1.35+dfsg-3ubuntu0.1 and the "
-        "package's provenance in the master build log are unknown")),
+        "package's provenance in the master build log are unknown", missing=True)),
 ]
 
 
