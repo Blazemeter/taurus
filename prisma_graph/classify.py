@@ -117,6 +117,11 @@ def _fix_type(path: str, package_type: Optional[str] = None) -> Optional[FixType
         return FixType.OS_PACKAGE if package_type in (None, "package") else None
     if path == "/var/lib/dpkg/status" or path.startswith(("/usr/lib/", "/lib/")):
         return FixType.OS_PACKAGE
+    # SKILL.md "OS packages": a system package's path is also anywhere else in /usr/ or /bin/
+    # (/usr/bin/, /usr/share/, ...). /usr/local/ is not apt's; a jar or Go binary there is not a package.
+    if path.startswith(("/usr/", "/bin/")) and not path.startswith("/usr/local/") \
+            and package_type in (None, "package"):
+        return FixType.OS_PACKAGE
     return None
 
 

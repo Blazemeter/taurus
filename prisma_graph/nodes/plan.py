@@ -340,6 +340,36 @@ def lesson_titles(lessons: str) -> Dict[str, str]:
     return out
 
 
+def _bullets(lessons: str) -> Dict[str, Tuple[str, str]]:
+    """{normalized title: (title, text)} for every bold-led bullet entry, its text up to the next
+    bullet, heading or blank line."""
+    out, current = {}, None
+    for line in lessons.splitlines():
+        m = BULLET_TITLE.match(line)
+        if m:
+            current = norm_title(m.group(1))
+            out.setdefault(current, (m.group(1).strip().rstrip("."), line))
+        elif current and line.strip() and not line.startswith("#") and line.startswith(" "):
+            title, text = out[current]
+            out[current] = (title, f"{text} {line.strip()}")
+        else:
+            current = None
+    return out
+
+
+def suppression_lesson(lessons: str, package: str, cited: Optional[str]) -> Optional[str]:
+    """The title of the standing-deferral entry for this package (the one the plan step cited, or
+    the one whose title starts with the package name) when it calls the finding a Prisma
+    suppression candidate (e.g. csv-parse, a version-match false positive), else None."""
+    entries = _bullets(lessons)
+    keys = [norm_title(cited)] if cited else []
+    keys += [k for k in entries if k.startswith(norm_title(package) + " ")]
+    for key in keys:
+        if key in entries and "suppression candidate" in " ".join(entries[key][1].split()).lower():
+            return entries[key][0]
+    return None
+
+
 def _conflicts(ids: Dict[str, str], groups: Dict[str, List[Finding]], by_group: Dict[str, Decision],
                lessons: str) -> Tuple[List[str], List[str]]:
     """(one line per lesson the model says the evidence contradicts - write_lesson's input, one log
@@ -400,6 +430,12 @@ def plan_fixes(state: RunState, deps: Deps) -> dict:
             verdict, label, planned, note = verdicts[_group_key(f)]
             text = (f"planned: {planned.recipe.value} -> {planned.target_version}; {note}" if planned
                     else f"plan: {note}")
+            if verdict == "defer":
+                # a deferral the lessons also call a suppression candidate: the report's manual list names it
+                d = by_group.get(next(g for g, k in ids.items() if k == _group_key(f)))
+                title = suppression_lesson(lessons, f.package, d.lesson if d else None)
+                if title:
+                    text = f"suppression candidate (lessons_learned.md: {title}); {text}"
             f = f.model_copy(update={"classification": f.classification.model_copy(update={
                 "label": label, "note": "; ".join(x for x in (f.classification.note, text) if x)})})
         out.append(f)

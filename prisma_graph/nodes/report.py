@@ -10,8 +10,9 @@ from prisma_graph.classify import table_order
 from prisma_graph.deps import Deps
 from prisma_graph import usage
 from prisma_graph.nodes import prune
-from prisma_graph.outcomes import (attempted_cves, blocked_rows, branch_copy, fixed_how, not_landed_rows,
-                                   outcome_by_cve, outcomes, reason_text, rebuild_how, rebuild_rows, scanner_key)
+from prisma_graph.outcomes import (attempted_cves, blocked_rows, branch_copy, fixed_how, is_manual, not_landed_rows,
+                                   outcome_by_cve, outcomes, reason_detail, reason_text, rebuild_how, rebuild_rows,
+                                   scanned_build, scanner_key)
 from prisma_graph.state import Bucket, Label, Pending, PrKind, RunState
 
 PENDING_TEXT = {
@@ -183,7 +184,7 @@ def manual_items(findings) -> list:
     positives (suppression candidates): Z rows, and fixable rows the rebuild installed at the fixed
     version that the scanner still flags (scanner_lag), and fixable rows the scanner records no fix for
     although Ubuntu released one (scanner_no_fix)."""
-    rows = _distinct(findings, lambda c: c.label is Label.DOTNET_NO_SERVICING or "suppression candidate" in c.note)
+    rows = _distinct(findings, is_manual)
     if not rows:
         return []
     out = ["MANUAL INTERVENTION REQUIRED (not in any PR):"]
@@ -279,8 +280,12 @@ def summary(state: RunState, deps: Deps) -> list:
     missed = [f for f in not_landed_rows(state) if f.cve_id not in tried]      # listed as attempted above
     if missed:
         out.append("  Fixable now but did NOT land:")
-        out += [f"    {f.cve_id}: {f.package} - {f.classification.label.value if f.classification.label else 'unlabelled'}"
-                for f in missed[:LIST_CAP]]
+        for f in missed[:LIST_CAP]:
+            out.append(f"    {f.cve_id}: {f.package} - "
+                       f"{f.classification.label.value if f.classification.label else 'unlabelled'}")
+            detail = reason_detail(f)
+            if detail:                              # SKILL.md step 19: label, then a one-line detail
+                out.append(f"      {detail[:220]}")
         if len(missed) > LIST_CAP:
             out.append(f"    ... and {len(missed) - LIST_CAP} more")
     blocked = blocked_rows(state)
@@ -305,7 +310,10 @@ def summary(state: RunState, deps: Deps) -> list:
         out.append(f"  Republish: {state.republish_note}")
     steps = []
     if state.delivery is PrKind.FIX and state.pr_number:
-        steps.append(f"Review and merge PR #{state.pr_number} (verified by branch build #{b.number})")
+        total = (f"; total change: {len(state.findings)} -> {len(state.branch_findings)} scan rows"
+                 if scanned_build(state) else "")
+        steps.append(f"Review and merge PR #{state.pr_number} (fixed versions verified gone in branch scan "
+                     f"#{b.number}{total})")
     elif state.delivery is PrKind.R_ONLY and state.pr_number:
         steps.append(f"Merge PR #{state.pr_number}: it republishes unstable, which is expected to clear "
                      f"the {c.rebuild_clearable} rebuild-clearable findings")

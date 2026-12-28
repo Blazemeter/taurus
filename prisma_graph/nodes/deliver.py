@@ -33,8 +33,8 @@ from prisma_graph.guard import DRY_RUN_PREFIX, Action, DryRunBlocked
 from prisma_graph.llm import structured
 from prisma_graph.nodes.evidence import _err
 from prisma_graph.nodes.plan import LESSONS
-from prisma_graph.outcomes import (blocked_rows, fixed_how, not_landed_rows, outcomes, reason_text, rebuild_how,
-                                   rebuild_rows)
+from prisma_graph.outcomes import (criticals_line, did_not_land, feed_inconclusive, fixed_how, is_manual,
+                                   outcome_by_cve, outcomes, rebuild_rows, scanned_build, z_groups)
 from prisma_graph.state import Bucket, Label, Lesson, PrKind, RunState
 
 LESSONS_REL = "prisma_graph/lessons_learned.md"
@@ -452,48 +452,62 @@ def _ascii(text: str) -> str:
     return "".join(table.get(ch, ch if ord(ch) < 128 else "?") for ch in text)
 
 
+# GitHub refuses a PR body over 65536 characters
+GITHUB_BODY_MAX = 65536
+R_LIST_CAP = 100
+MANUAL_CAP = 40
+
+
 def pr_text(state: RunState, deps: Deps, preview: bool = False):
-    """(title, body): short, in words (never X/Y/R/Z), plain ASCII."""
+    """(title, body): short, in words (never X/Y/R/Z), plain ASCII. The sections follow SKILL.md
+    step 15: the "fixable in taurus" headline (never the raw total, which closes the body), the
+    fixed CVEs, every fixable one that did not land with its reason, the review decisions, the
+    not-actionable count with the criticals, the caveats and the manual items."""
     date = deps.now().date().isoformat()
     # only a fix PR is described by its branch scan: an R-only PR merges no scanned change
     use_scan = state.delivery is PrKind.FIX
     o = outcomes(state, use_scan=use_scan)
-    headline = o.headline()
+    headline = o.summary_lines(lead="Fixable in taurus, this run")
     lines: List[str] = []
     lesson = _lesson(state)
     process = state.lesson if state.lesson and state.lesson.kind == "process" else None
+    outcome = outcome_by_cve(state)
+    cleared = [f for f in rebuild_rows(state) if outcome.get(f.cve_id) == "rebuild"]     # the rebuild-clearable count
 
     if state.delivery is PrKind.FIX:
         title = f"CVE fixes - {date}"
         b = state.branch_build
-        lines += [headline, "", "| CVE | Severity | Package | From | To | How |", "|---|---|---|---|---|---|"]
+        lines += headline + ["", "| CVE | Severity | Package | From | To | How |", "|---|---|---|---|---|---|"]
+        # one row per CVE and package: one edit covering several copies joins their old versions
+        landed: dict = {}
         for v in state.gate.of("landed"):
-            sev = _severity(state, v.cves)
             for cve in v.cves:
-                row = next((f for f in state.findings if f.cve_id == cve and f.package == v.package), None)
-                how = fixed_how(state, row) if row else "this PR"
-                lines.append(f"| {cve} | {sev} | {v.package} | {v.old_version} | {v.target_version} | {how} |")
-        for f in rebuild_rows(state):
-            to = ", ".join(f.classification.fixed_versions) or "-"
-            lines.append(f"| {f.cve_id} | {f.severity} | {f.package} | {f.version} | {to} | "
-                         f"{rebuild_how(state, f, use_scan)} |")
+                landed.setdefault((cve, v.package, v.target_version), set()).add(v.old_version)
+        for (cve, pkg, target), olds in landed.items():
+            row = next((f for f in state.findings if f.cve_id == cve and f.package == pkg), None)
+            how = fixed_how(state, row) if row else "this PR"
+            lines.append(f"| {cve} | {_severity(state, [cve])} | {pkg} | {', '.join(sorted(olds))} | {target} | {how} |")
         lines += ["", f"Verified before opening: taurus-branch-builder #{b.number} built the branch and integration "
                       "passed; the decision gate passed."]
     elif state.delivery is PrKind.R_ONLY:
         title = f"Republish to clear rebuild-clearable CVEs - {date}"
-        lines += [headline, "Rebuild-clearable: fixes published after the image was built; no code change.",
-                  "", "No code fix in this PR and no branch-build verification: there is nothing to verify. Merging "
-                  "rebuilds and republishes unstable, which is expected to clear the findings below; a --no-cache "
-                  "rebuild can also bring newly disclosed CVEs, so a scan after the merge confirms the result.", ""]
-        for f in _rows(state, lambda c: c.label is Label.REBUILD_CLEARABLE)[:25]:
+        n = len({f.cve_id for f in cleared})
+        lines += headline + ["", f"No code fix in this PR and no branch-build verification: there is nothing to verify. "
+                             f"Merging it rebuilds and republishes unstable, which is expected to clear the {n} "
+                             f"rebuild-clearable CVE{'' if n == 1 else 's'} below (fixes published after the image was "
+                             "built; no code change). A --no-cache rebuild can also bring newly disclosed CVEs, so a "
+                             "scan after the merge confirms the result.", ""]
+        for f in cleared[:R_LIST_CAP]:
             ev = [e for e in f.classification.evidence if e.verdict == "rebuild-clearable"] or f.classification.evidence
-            lines.append(f"- {f.cve_id} {f.package} {f.version}: {ev[-1].detail[:160]}"
+            lines.append(f"- {f.cve_id} {f.package} {f.version}: {_cut(_md(ev[-1].detail), 160)}"
                          if ev else f"- {f.cve_id} {f.package} {f.version}")
+        if len(cleared) > R_LIST_CAP:
+            lines.append(f"- ... and {len(cleared) - R_LIST_CAP} more (see the run report)")
     else:
         title = f"CVE scan notes - {date}: {lesson.summary}"
-        lines += [f"Lesson: {lesson.summary}", headline, "", "This PR fixes nothing and clears nothing. It records a lesson so "
-                  "the next run does not repeat a wrong decision. (Any merge rebuilds unstable as a side effect; that is "
-                  "not its purpose.)"]
+        lines += [f"Lesson: {lesson.summary}"] + headline + ["", "This PR fixes nothing and clears nothing. It records a "
+                  "lesson so the next run does not repeat a wrong decision. (Any merge rebuilds unstable as a side "
+                  "effect; that is not its purpose.)"]
     if _failed_fix(state):
         # a failed-fix PR leads with the rejection
         who = "the unit tests" if state.unit_test_reject else "the decision gate"
@@ -507,25 +521,112 @@ def pr_text(state: RunState, deps: Deps, preview: bool = False):
         lines += ["", f"Lesson recorded in `{LESSONS_REL}`: {lesson.summary}"]
     if process:
         lines += ["", f"Code change needed (not a notes entry): {process.summary}"]
-    missed = sorted({f.package for f in not_landed_rows(state)})
-    if missed:
-        lines += ["", f"Fixable now but did not land this run: {', '.join(missed)} (see the run report)."]
+    lines += _not_landed_lines(state, use_scan)
     if state.review_note and state.delivery is PrKind.FIX:
-        lines += ["", _review_line(state, deps)]
+        lines += ["", _review_line(state, deps)] + _review_decisions(state)
     if o.unclassified:
         lines += ["", f"Unclassified (no rule matched, needs a human): {o.unclassified}"]
-    detail = _blocked_detail(state)
-    lines += ["", o.not_fixable_line(), "", "| Why | CVEs | Detail |", "|---|---|---|"]
-    lines += [f"| {why} | {n} | {detail.get(why, '')} |" for why, n in o.not_fixable]
+    z = z_groups(state.counts)
+    lines += ["", f"Not actionable in this repo (monitor only): {state.counts.not_actionable}"]
+    if z:
+        lines += ["", "| Why | CVEs |", "|---|---|"] + [f"| {why} | {n} |" for why, n in z]
+    lines += ["", criticals_line(state)]
+    stuck, asked = feed_inconclusive(state)
+    if stuck:
+        lines += ["", f"Caveat on the counts: {stuck} of {asked} Ubuntu feed lookups stayed INCONCLUSIVE; their rows "
+                      "are counted as Prisma reports them, not proven unfixable."]
+    lines += _manual_lines(state)
     removable = [c for c in state.prune_checks if c.verdict == "met"]
     if removable:
         lines += ["", "Temporary fixes whose removal condition is met (report only, nothing was removed):"]
         lines += [f"- base Dockerfile line {c.line}: {_cut(_md(c.marker), 240)}"
                   + (f" - {_cut(_md(c.evidence), 420)}" if c.evidence else "")
                   + (f" ({c.sources[0]})" if c.sources else "") for c in removable]
+    lines += ["", _raw_line(state, use_scan)]
     if state.compare:
         title, lines = compare.TITLE_PREFIX + title, [compare.BODY_NOTE, ""] + lines
-    return _ascii(title), _ascii("\n".join(lines).strip() + "\n")
+    body = _ascii("\n".join(lines).strip() + "\n")
+    if len(body) > GITHUB_BODY_MAX:
+        cut = "\n... (cut to fit GitHub's PR body limit; the run report has the rest)\n"
+        body = body[:GITHUB_BODY_MAX - len(cut)].rsplit("\n", 1)[0] + cut
+    return _ascii(title), body
+
+
+def _not_landed_lines(state: RunState, use_scan: bool) -> List[str]:
+    """SKILL.md step 15: if fewer were fixed than were fixable, which did not land, each with its
+    reason label and why, per package. On an R-only PR the rebuild-clearable ones are the list above."""
+    rows = did_not_land(state, use_scan)
+    if not rows:
+        return []
+    n = len({cve for _, _, cves, _ in rows for cve in cves})
+    out = ["", f"Fixable but did not land this run ({n}):"]
+    r_only = state.delivery is PrKind.R_ONLY
+    rebuild = [r for r in rows if r[0] == Label.REBUILD_CLEARABLE.value]
+    if r_only and rebuild:
+        k = len({cve for _, _, cves, _ in rebuild for cve in cves})
+        out.append(f"- rebuild-clearable: {k} CVE{'' if k == 1 else 's'}, listed above")
+        rows = [r for r in rows if r not in rebuild]
+    out += [f"- {label}: {pkg} ({len(cves)} CVE{'' if len(cves) == 1 else 's'})"
+            + (f": {_cut(_md(detail), 200)}" if detail else "") for label, pkg, cves, detail in rows]
+    return out
+
+
+def _review_decisions(state: RunState) -> List[str]:
+    """SKILL.md step 12: for each critical or important comment, what was decided and why; and a
+    not-ready verdict with the reviewer's reason. Minor comments stay a count."""
+    out = []
+    for c in state.review:
+        if c.severity not in ("critical", "important"):
+            continue
+        if c.decision == "change":
+            done = (c.outcome or "").startswith("applied")
+            what = "Applied" if done else f"Accepted, not applied ({_cut(_md(c.outcome or 'no outcome'), 120)})"
+        else:
+            what = "Kept as is"
+        where = f"{c.file}:{c.line}" if c.line else c.file
+        why = c.justification or c.why
+        out.append(f"- {what} [{c.severity}] {where}: {_cut(_md(c.issue), 160)}"
+                   + (f" - {_cut(_md(why), 240)}" if why else ""))
+    if state.review_verdict == "not-ready":
+        out.append("- The reviewer judged the commit not ready to merge"
+                   + (f": {_cut(_md(state.review_summary), 300)}" if state.review_summary else "")
+                   + ". The PR is open because the decision gate passed; a human decides whether to merge.")
+    return out
+
+
+def _manual_lines(state: RunState) -> List[str]:
+    """SKILL.md step 15's pointer to the manual-intervention items: listed short; what to do is in
+    the run report (step 18)."""
+    seen, rows = set(), []
+    for f in state.findings:
+        if f.classification and is_manual(f.classification) and (f.cve_id, f.package) not in seen:
+            seen.add((f.cve_id, f.package))
+            rows.append(f)
+    if not rows:
+        return []
+    out = ["", "The following CVEs require manual intervention (not in this PR; what to do is in the run report):"]
+    for f in sorted(rows, key=lambda f: (_SEV.index(f.severity) if f.severity in _SEV else 9, f.cve_id))[:MANUAL_CAP]:
+        why = ("dotnet-no-servicing" if f.classification.label is Label.DOTNET_NO_SERVICING
+               else "suppression candidate")
+        out.append(f"- {f.cve_id} ({f.severity}): {f.package} {f.version} - {why}")
+    if len(rows) > MANUAL_CAP:
+        out.append(f"- ... and {len(rows) - MANUAL_CAP} more")
+    return out
+
+
+_SEV = ["critical", "high", "medium", "low", "negligible"]
+
+
+def _raw_line(state: RunState, use_scan: bool) -> str:
+    """SKILL.md step 5: the raw total only as a reconciliation parenthetical, with critical/high."""
+    if scanned_build(state, use_scan):
+        return (f"(Raw scan rows, reconciliation only: {state.gate.aggregate}. Raw rows count every occurrence and do "
+                "not add up with the distinct-CVE figures above.)")
+    c = state.counts
+    sev = c.raw_by_severity
+    return (f"(Raw scan rows, reconciliation only: {c.raw_total} [critical {sev.get('critical', 0)}, high "
+            f"{sev.get('high', 0)}]. Raw rows count every occurrence and do not add up with the distinct-CVE figures "
+            "above.)")
 
 
 def _md(text: str) -> str:
@@ -537,28 +638,6 @@ def _cut(text: str, n: int) -> str:
     if len(text) <= n:
         return text
     return text[:n].rsplit(" ", 1)[0].rstrip(",;:") + "..."
-
-
-REASONS_SHOWN = 3
-
-
-def _blocked_detail(state: RunState) -> dict:
-    """Reason text -> every package (with its CVE count) and why, for the fixable CVEs a deferral
-    (or the scanner) blocks. The why comes from the plan step's reason, else from the evidence
-    that labelled the row; reasons are capped (most CVEs first), names never are."""
-    by_reason: dict = {}
-    for f, key in blocked_rows(state):
-        c = f.classification
-        why = c.note.rsplit("plan: ", 1)[-1] if "plan: " in c.note else (c.evidence[-1].detail if c.evidence else "")
-        pkg = by_reason.setdefault(reason_text(key), {}).setdefault(f.package, {"cves": set(), "why": _md(why)})
-        pkg["cves"].add(f.cve_id)
-    out = {}
-    for text, pkgs in by_reason.items():
-        ranked = sorted(pkgs.items(), key=lambda kv: (-len(kv[1]["cves"]), kv[0]))
-        parts = [f"{p} ({len(v['cves'])})" + (f": {_cut(v['why'], 140)}" if i < REASONS_SHOWN and v["why"] else "")
-                 for i, (p, v) in enumerate(ranked)]
-        out[text] = "; ".join(parts)
-    return out
 
 
 def _review_line(state: RunState, deps: Deps) -> str:

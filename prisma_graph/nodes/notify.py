@@ -1,9 +1,9 @@
 """Phase 7b: the Slack notification (SKILL.md step 17). Best-effort: it never stops or fails the run.
 
 One message per run, to the team channel, in the shared "Sparta Scan" format:
-- a fix PR: the CVEs that landed, grouped by package, under "Prisma CVE fixes ready for review",
-  with SKILL.md step 19's headline "<X> fixable -> <Y> fixed" (distinct CVEs) and, when there are
-  any, the rebuild-clearable count on its own line. Y is what the branch scan shows gone; a CVE
+- a fix PR: the CVEs that landed, grouped by package, under the locked header "Prisma CVE fixes
+  ready for review - taurus #<n> . <Y> CVEs fixed" (distinct CVEs; no fixable count and no
+  rebuild-clearable line, as in SKILL.md step 17). Y is what the branch scan shows gone; a CVE
   installed at the fixed version that the scanner still flags is said as such, never counted as fixed;
 - an R-only or notes-only PR: one line naming the PR and what it is (never "ready for review",
   which would announce 0 CVEs fixed); on the failed-fix route, the unmerged fix branch is named;
@@ -30,10 +30,6 @@ from prisma_graph.state import PrKind, RunState
 def esc(s) -> str:
     """Escape Slack mrkdwn metacharacters in dynamic text (not in the <url|text> links built here)."""
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def _n(count: int, word: str) -> str:
-    return f"{count} {word}" + ("" if count == 1 else "s")
 
 
 def _build(env: Mapping[str, str]) -> Tuple[Optional[str], Optional[str]]:
@@ -133,15 +129,12 @@ def slack_message(state: RunState, repo: str, env: Mapping[str, str]) -> Optiona
         o = outcomes(state)
         flagged = o.fixed_flagged if o else 0
         gone = (o.fixed if o else 0) - flagged         # Y: the summary headline's numbers
-        count = (f"{o.fixable if o else 0} fixable -> {_n(gone, 'CVE')} fixed"
+        # SKILL.md step 17's locked header, shared by the Sparta Scan skills: "<Y> CVEs fixed", no X, no R line
+        count = (f"{gone} CVEs fixed"
                  + (f", {flagged} more installed at the fixed version but still flagged by the scanner"
                     if flagged else ""))
         lines.append(f":hammer_and_wrench: *Prisma CVE fixes ready for review* — "
                      f"<{pr_url}|taurus #{state.pr_number}> · {count}{provisional}")
-        rebuild = o.rebuild if o else 0              # the same R as the R-only PR decision (classify.count)
-        if rebuild:
-            lines.append(f"Rebuild-clearable: {rebuild} - no code change; merging republishes unstable, which is "
-                         "expected to clear " + ("it" if rebuild == 1 else "them"))
         for pkg, bump, cs in groups:
             lines.append(f"• *{esc(pkg)}* {esc(bump)}")
             lines += [f"        ◦ {esc(c)}" + (" (still flagged by the scanner)" if f else "") for c, f in cs]

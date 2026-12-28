@@ -12,17 +12,19 @@ Ubuntu Pro only, JMeter/Gatling, ...). Every CVE is counted once.
 image, but the scanner can still flag the CVE on the NEW version (its data lags the distro's).
 That is said, never counted as gone. Without a branch scan (an R-only PR) it is "expected".
 
-The run report and Slack lead with SKILL.md step 19's own headline (`summary_lines`): "Fixable in
+The run report and the PR body lead with SKILL.md's own headline (`summary_lines`): "Fixable in
 taurus (this run): X detected -> Y fixed", X counting every fixable-in-taurus CVE (deferred ones
 included, so the denominator is honest), Y only what a passed decision gate verified gone, and
-rebuild-clearable (R) on its own line. The raw scan total never leads.
+rebuild-clearable (R) on its own line. The raw scan total never leads. The PR body then lists
+every fixable CVE that did not land with its reason (`did_not_land`), and counts only Z as "not
+actionable in this repo" (`z_groups`).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from prisma_graph.state import Bucket, Finding, Label, RunState
+from prisma_graph.state import Bucket, Finding, Label, Pending, RunState
 
 # a deferral the plan step (or the evidence) made: the fix exists but cannot be applied this run
 BLOCKED = {
@@ -76,34 +78,12 @@ class Outcomes:
     def not_fixable_total(self) -> int:
         return sum(n for _, n in self.not_fixable)
 
-    def headline(self) -> str:
-        if self.branch_build:
-            fixed_gone, rebuild_gone = self.fixed - self.fixed_flagged, self.rebuild - self.rebuild_flagged
-            how = ", ".join(x for x in (f"{fixed_gone} by this run's fix" if fixed_gone else "",
-                                        f"{rebuild_gone} by the rebuild" if rebuild_gone else "") if x)
-            line = (f"{_n(self.total, 'CVE')} in the scan. Fixable now: {self.fixable_now} -> "
-                    f"{fixed_gone + rebuild_gone} gone in the branch scan (build #{self.branch_build})"
-                    + (f": {how}" if how else "") + ".")
-            flagged = self.fixed_flagged + self.rebuild_flagged
-            if flagged:
-                line += (f" {flagged} more installed at the fixed version, but the scanner still flags "
-                         f"{'it' if flagged == 1 else 'them'}: the distro lists the fix, the scanner's data does "
-                         "not yet.")
-        else:
-            gone = self.fixed + self.rebuild
-            how = ", ".join(x for x in (f"{self.fixed} by this run's fix" if self.fixed else "",
-                                        f"{self.rebuild} by the rebuild" if self.rebuild else "") if x)
-            line = (f"{_n(self.total, 'CVE')} in the scan. Fixable now: {self.fixable_now} -> {gone} expected gone "
-                    "after merge" + (f" ({how})" if how else "") + ".")
-        if self.not_fixed_now:
-            line += f" {self.not_fixed_now} fixable now did not land this run."
-        return line + (" (provisional - evidence pending)" if self.provisional else "")
-
-    def summary_lines(self) -> List[str]:
+    def summary_lines(self, lead: str = "Fixable in taurus (this run)") -> List[str]:
         """SKILL.md step 19's headline, distinct CVEs: X detected -> Y fixed, then R on its own line
-        (omitted at 0). Y is what this run's change removed, verified gone in the branch scan."""
+        (omitted at 0). Y is what this run's change removed, verified gone in the branch scan.
+        `lead`: the PR body uses step 5's wording, "Fixable in taurus, this run"."""
         y = self.fixed - self.fixed_flagged
-        line = f"Fixable in taurus (this run): {self.fixable} detected -> {y} fixed"
+        line = f"{lead}: {self.fixable} detected -> {y} fixed"
         if self.attempted:
             line += (f" (the decision gate failed: fixes for {_n(self.attempted, 'CVE')} were attempted and ship in "
                      "no PR)")
@@ -243,8 +223,7 @@ def outcomes(state: RunState, use_scan: bool = True) -> Optional[Outcomes]:
     for key, text in SCANNER.items():
         if tally.get(key):
             groups[text] = tally[key]
-    for key, n in c.z_breakdown.items():
-        text = NOT_ACTIONABLE.get(key, THIRD_PARTY_TEXT if key in THIRD_PARTY else key)
+    for text, n in z_groups(c):
         groups[text] = groups.get(text, 0) + n
     fixed, rebuild, now = tally.get("fixed", 0), tally.get("rebuild", 0), tally.get("now", 0)
     return Outcomes(total=c.fixable + c.not_actionable + c.unclassified, fixable_now=fixed + rebuild + now,
@@ -253,6 +232,16 @@ def outcomes(state: RunState, use_scan: bool = True) -> Optional[Outcomes]:
                     unclassified=c.unclassified, provisional=c.provisional, branch_build=build,
                     fixed_flagged=flagged["fixed"], rebuild_flagged=flagged["rebuild"], fixable=sum(tally.values()),
                     attempted=len(attempted_cves(state)), recheck=recheck_label(state))
+
+
+def z_groups(c) -> List[Tuple[str, int]]:
+    """SKILL.md's "not actionable in this repo" count, by category, largest first: Z only, never a
+    deferred fixable CVE (those are in X, under "fixable but did not land")."""
+    groups: Dict[str, int] = {}
+    for key, n in c.z_breakdown.items():
+        text = NOT_ACTIONABLE.get(key, THIRD_PARTY_TEXT if key in THIRD_PARTY else key)
+        groups[text] = groups.get(text, 0) + n
+    return sorted(groups.items(), key=lambda kv: -kv[1])
 
 
 # ---------------------------------------------------------------------------------- rows
@@ -294,3 +283,114 @@ def rebuild_how(state: RunState, f: Finding, use_scan: bool = True) -> str:
 
 def fixed_how(state: RunState, f: Finding) -> str:
     return "this PR - " + scan_note(state, f)[1]
+
+
+def reason_detail(f: Finding) -> str:
+    """One line on why a fixable row did not land: the plan step's reason, else the last evidence."""
+    c = f.classification
+    if "plan: " in c.note:
+        return " ".join(c.note.rsplit("plan: ", 1)[-1].split())
+    if c.evidence:
+        return " ".join(c.evidence[-1].detail.split())
+    return " ".join(c.note.split())
+
+
+# the order SKILL.md step 5 lists the X - Y labels in
+_LABEL_ORDER = [label.value for label in Label]
+
+
+def did_not_land(state: RunState, use_scan: bool = True) -> List[Tuple[str, str, List[str], str]]:
+    """SKILL.md step 19's "fixable but did NOT land": (reason label, package, CVEs, one-line detail)
+    per package, every fixable CVE that is not fixed once, under step 5's vocabulary. Together with
+    the fixed ones they make up the fixable count; deferred CVEs are here, never in the not-actionable
+    count. A CVE the scanner still flags at the fixed version is `not-landed` with that said."""
+    build = scanned_build(state, use_scan)
+    tried = set(attempted_cves(state))
+    groups: Dict[Tuple[str, str], dict] = {}
+
+    def add(label: str, f: Finding, detail: str) -> None:
+        g = groups.setdefault((label, f.package), {"cves": [], "detail": detail})
+        if f.cve_id not in g["cves"]:
+            g["cves"].append(f.cve_id)
+
+    for cve, rows in sorted(_fixable_by_cve(state).items()):
+        key = cve_outcome(rows)
+        if key == "fixed":
+            for f in rows:
+                if build and branch_copy(state, f) is not None:
+                    add(Label.NOT_LANDED.value, f, "installed at the fixed version, but the scanner still flags it")
+            continue
+        for f in rows:
+            c = f.classification
+            if c.fixed:
+                continue
+            why = _why(f)
+            if key == "rebuild":
+                add(Label.REBUILD_CLEARABLE.value, f, "no code change, clears on the next master build; "
+                    + scan_note(state, f, use_scan)[1])
+            elif why in SCANNER:
+                add(Label.NOT_LANDED.value, f, SCANNER[why])
+            elif why is Label.REBUILD_CLEARABLE:
+                continue                   # another copy keeps the CVE open: that copy gives the reason
+            elif cve in tried and c.label is None:
+                add(Label.NOT_LANDED.value, f, "landed in the branch the decision gate rejected; ships in no PR")
+            else:
+                add((c.label or Label.NOT_LANDED).value, f, reason_detail(f) or "no fix landed this run")
+    return sorted(((label, pkg, g["cves"], g["detail"]) for (label, pkg), g in groups.items()),
+                  key=lambda t: (_LABEL_ORDER.index(t[0]) if t[0] in _LABEL_ORDER else 99, -len(t[2]), t[1]))
+
+
+def is_manual(c) -> bool:
+    """SKILL.md step 18's manual section: .NET rows no servicing SDK fixes, and suppression candidates."""
+    return c.label is Label.DOTNET_NO_SERVICING or "suppression candidate" in c.note
+
+
+def criticals_line(state: RunState) -> str:
+    """SKILL.md step 15: this run's criticals, computed, never assumed: all monitor-only JMeter/Gatling,
+    or the ones that are not."""
+    crit = [f for f in state.findings if f.severity == "critical" and f.classification]
+    cves = sorted({f.cve_id for f in crit})
+    if not cves:
+        return "Criticals this run: none."
+    others = _distinct_rows([f for f in crit if f.classification.label is not Label.JMETER_GATLING])
+    if not others:
+        per_pkg: Dict[str, set] = {}
+        for f in crit:
+            per_pkg.setdefault(f.package, set()).add(f.cve_id)
+        pkgs = sorted(per_pkg.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        names = ", ".join(p + (f" x{len(v)}" if len(v) > 1 else "") for p, v in pkgs[:8])
+        return (f"Criticals this run: {'the only one is' if len(cves) == 1 else f'all {len(cves)} are'} monitor-only "
+                f"JMeter/Gatling ({names}{', ...' if len(pkgs) > 8 else ''}), checked row by row.")
+
+    def where(f: Finding) -> str:
+        c = f.classification
+        if c.fixed:
+            return "fixed by this run"
+        if c.label:
+            return c.label.value
+        return "fixable" if c.bucket is Bucket.FIXABLE else "unclassified"
+    listed = "; ".join(f"{f.cve_id} {f.package} {f.version} ({where(f)})" for f in others[:10])
+    more = f"; ... and {len(others) - 10} more" if len(others) > 10 else ""
+    return f"Criticals this run: {len(cves)}; not monitor-only JMeter/Gatling: {listed}{more}."
+
+
+def _distinct_rows(rows: List[Finding]) -> List[Finding]:
+    seen, out = set(), []
+    for f in rows:
+        if (f.cve_id, f.package) not in seen:
+            seen.add((f.cve_id, f.package))
+            out.append(f)
+    return sorted(out, key=lambda f: f.cve_id)
+
+
+def feed_inconclusive(state: RunState) -> Tuple[int, int]:
+    """(CVEs whose Ubuntu feed lookup stayed INCONCLUSIVE, CVEs the feed was asked about): the last
+    feed answer per row decides."""
+    asked, open_ = set(), set()
+    for f in state.findings:
+        ev = [e for e in f.classification.evidence if e.kind is Pending.UBUNTU_FEED] if f.classification else []
+        if ev:
+            asked.add(f.cve_id)
+            if ev[-1].verdict == "inconclusive":
+                open_.add(f.cve_id)
+    return len(open_), len(asked)

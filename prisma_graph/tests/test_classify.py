@@ -120,6 +120,19 @@ def test_npm_internal_is_never_read_as_an_os_package():
     assert classify(f("/usr/lib/node_modules/npm/node_modules/undici")).fix_type is FixType.NPM_INTERNAL
 
 
+@pytest.mark.parametrize("path", ["/bin/tar", "/usr/bin/perl", "/usr/sbin/login", "/usr/share/perl/5.38/Foo.pm"])
+def test_os_paths_outside_usr_lib_are_os_packages(path):
+    """SKILL.md "OS packages": a system package's path is in /usr/, /lib/ or /bin/, not only /usr/lib/."""
+    c = classify(f(path))
+    assert (c.bucket, c.fix_type) == (Bucket.FIXABLE, FixType.OS_PACKAGE)
+
+
+@pytest.mark.parametrize("path, raw_type", [("/usr/local/bin/tool", None), ("/usr/share/java/foo.jar", "jar"),
+                                            ("/usr/bin/gotool", "go")])
+def test_usr_local_and_non_package_binaries_are_not_read_as_os_packages(path, raw_type):
+    assert classify(f(path, raw_type=raw_type)).bucket is Bucket.UNCLASSIFIED
+
+
 def test_unknown_path_is_unclassified_not_guessed():
     c = classify(f("/opt/something/else.bin"))
     assert (c.bucket, c.category) == (Bucket.UNCLASSIFIED, "?") and "/opt/something/else.bin" in c.note
@@ -179,11 +192,6 @@ def test_empty_path_is_an_os_package_only_for_os_package_types():
 def test_truncated_jdk_list_is_not_proof_of_later_major_only():
     c = classify(f("/usr/lib/jvm/java-11-openjdk-amd64", "fixed in 25, 21.0.5, 17.0.13,...", ver="11.0.31"))
     assert c.bucket is Bucket.UNCLASSIFIED and "truncated" in c.note
-
-
-@pytest.mark.parametrize("path", ["/usr/bin/dotnet", "/usr/bin/somegotool", "/bin/thing"])
-def test_binaries_outside_the_skill_table_are_not_guessed_as_os_packages(path):
-    assert classify(f(path)).bucket is Bucket.UNCLASSIFIED
 
 
 def test_dotnet_sdk_row_without_a_fix_is_still_category_2():

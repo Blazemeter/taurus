@@ -10,7 +10,7 @@ from langchain_core.messages import AIMessage
 from prisma_graph.classify import classify
 from prisma_graph.fixes import gitops
 from prisma_graph.fixes.edit_agent import AgentTools, run_edit_agent
-from prisma_graph.nodes import fixing
+from prisma_graph.nodes import deliver, fixing
 from prisma_graph.state import Finding, FixType, Label, PlannedFix, Recipe, RunState
 from prisma_graph.tests.fakes import FIXTURES, FakeLLM, Shell, git_repo
 from prisma_graph.tests.test_appliers import SEMVER_MARKER, SEMVER_PINNERS as PINNERS
@@ -778,8 +778,11 @@ def test_build_20_replay_semver_at_two_paths_is_one_fix_and_two_cves_fixed(repo)
     state = state.model_copy(update={"pr_number": 2080, "pr_url": "https://pr/2080", "pr_kind": PrKind.FIX,
                                      "delivery": PrKind.FIX})
     body = notify.slack_message(state, "Blazemeter/taurus", {})[0][0]["text"]["text"]
-    assert "2 fixable -> 2 CVEs fixed" in body and "CVE-2026-137201" in body and "CVE-2026-150246" in body
+    assert "· 2 CVEs fixed" in body and "CVE-2026-137201" in body and "CVE-2026-150246" in body
     assert "• *semver* 7.5.4, 7.6.3 → 7.8.6" in body and body.count("CVE-2026-137201") == 1
+    pr_body = deliver.pr_text(state, deps)[1]
+    assert pr_body.startswith("Fixable in taurus, this run: 2 detected -> 2 fixed") and pr_body.isascii()
+    assert "| CVE-2026-137201 | high | semver | 7.5.4, 7.6.3 | 7.8.6 |" in pr_body and pr_body.count("| semver |") == 1
 
 
 # ---------------------------------------------------------------- appeasement is refused in code

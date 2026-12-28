@@ -29,6 +29,26 @@ def test_defer_with_a_lesson_label():
     assert "urwid 4 deleted" in f.classification.note
 
 
+def test_a_deferral_the_lessons_call_a_suppression_candidate_reaches_the_manual_list():
+    """vulnerability_history.md: csv-parse 4.16.3 is a version-match false positive, a suppression candidate."""
+    from prisma_graph.nodes.report import manual_items
+    csv = row("/root/.bzt/newman/node_modules/csv-parse", "csv-parse", "4.16.3", "fixed in 7.0.2")
+    csv.classification.pending = []
+    faker = row("/root/.bzt/newman/node_modules/@faker-js/faker", "@faker-js/faker", "5.5.3", "fixed in 6.6.6",
+                cve="CVE-2026-2")
+    faker.classification.pending = []
+    llm = FakeLLM({"plan_fixes": {"decisions": [
+        {"group": "g1", "action": "defer", "label": "major-jump", "reason": "4 -> 7 breaks Newman's -d CSV data"},
+        {"group": "g2", "action": "defer", "label": "major-jump", "reason": "exact pin by postman-collection"}]}})
+    out, _ = run(llm, csv, faker)
+    csv_c, faker_c = (f.classification for f in out["findings"])
+    assert csv_c.label is Label.MAJOR_JUMP and "suppression candidate (lessons_learned.md: `csv-parse`" in csv_c.note
+    assert csv_c.note.rsplit("plan: ", 1)[-1] == "4 -> 7 breaks Newman's -d CSV data"      # the reason stays last
+    assert "suppression candidate" not in faker_c.note
+    text = "\n".join(manual_items(out["findings"]))
+    assert "csv-parse 4.16.3" in text and "faker" not in text
+
+
 def test_apply_is_recorded_as_a_planned_fix():
     llm = FakeLLM({"plan_fixes": {"decisions": [{"group": "g1", "action": "apply", "recipe": "requirements-pin",
                                                  "target_version": "2.7.0", "reason": "patch bump of an == pin"}]}})
