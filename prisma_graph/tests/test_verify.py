@@ -307,11 +307,70 @@ def test_a_new_cve_inside_a_new_sdk_tree_fails_the_gate():
     assert ("CVE-D", "gate-failing") in new_cve(out)
 
 
-def test_a_newly_installed_package_outside_every_edited_tree_is_reported_only():
+def test_a_newly_installed_package_outside_every_edited_tree_fails_the_gate():
+    """Audit slice 3 #37: a new package fails unless a cause other than the edit is named; an Ubuntu
+    `needed` entry is no drift for it (there is no baseline version the advisory could cover)."""
     data = twistcli([("CVE-N", "brandnew", "1.0", "package", "medium")],
                     AFTER + [("package", "brandnew", "1.0", "/var/lib/dpkg/status")])
-    out, _ = gate(fixed_state(), world(console(data)))
-    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-N", "moved")]
+    http = world(console(data))
+    http.on("GET", r"ubuntu\.com/security/cves/CVE-N\.json$", FakeResponse(body={"packages": [
+        {"name": "brandnew", "statuses": [{"release_codename": "noble", "status": "needed", "description": ""}]}]}))
+    out, _ = gate(fixed_state(), http)
+    assert out["gate"].outcome == "failed" and new_cve(out) == [("CVE-N", "gate-failing")]
+    assert "newly installed" in out["gate"].new_cves[0].cause
+
+
+def os_upgrade_state():
+    return fixed_state(Recipe.OS_ONLY_UPGRADE, "libfoo", "1.0-1", "/var/lib/dpkg/status", FixType.OS_PACKAGE, "1.0-2")
+
+
+def test_a_new_os_package_an_apt_only_upgrade_pulls_in_fails_the_gate():
+    """Audit slice 3 #36: --only-upgrade re-resolves every OS package, so a new dependency is in scope."""
+    dpkg_path = "/var/lib/dpkg/status"
+    data = twistcli([("CVE-B", "libbar1", "2.0-1", "package", "high")],
+                    [("package", "libfoo", "1.0-2", dpkg_path), ("package", "libbar1", "2.0-1", dpkg_path)]
+                    + BASE_PKGS[:2])
+    out, _ = gate(os_upgrade_state(), world(console(data)))
+    assert out["gate"].outcome == "failed" and new_cve(out) == [("CVE-B", "gate-failing")]
+    assert "/var/lib/dpkg/" in out["gate"].new_cves[0].cause
+
+
+def test_an_os_package_an_apt_only_upgrade_moves_fails_the_gate_unless_it_is_drift():
+    dpkg_path = "/var/lib/dpkg/status"
+    data = twistcli([("CVE-B", "libbar1", "2.1-1", "package", "high")],
+                    [("package", "libfoo", "1.0-2", dpkg_path), ("package", "libbar1", "2.1-1", dpkg_path)]
+                    + BASE_PKGS[:2])
+    base = BASE_PKGS + [("package", "libbar1", "2.0-1", dpkg_path)]
+    out, _ = gate(os_upgrade_state(), world(console(data), base_pkgs=base))
+    assert out["gate"].outcome == "failed" and new_cve(out) == [("CVE-B", "gate-failing")]
+    http = world(console(data), base_pkgs=base)
+    http.on("GET", r"ubuntu\.com/security/cves/CVE-B\.json$", FakeResponse(body={"packages": [
+        {"name": "libbar1", "statuses": [{"release_codename": "noble", "status": "needed", "description": ""}]}]}))
+    out, _ = gate(os_upgrade_state(), http)
+    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-B", "drift")]
+
+
+def test_a_feed_update_on_an_unchanged_os_package_still_passes_an_apt_only_upgrade():
+    dpkg_path = "/var/lib/dpkg/status"
+    data = twistcli([("CVE-F", "libqux", "3.0-1", "package", "high")],
+                    [("package", "libfoo", "1.0-2", dpkg_path), ("package", "libqux", "3.0-1", dpkg_path)]
+                    + BASE_PKGS[:2])
+    out, _ = gate(os_upgrade_state(), world(console(data), base_pkgs=BASE_PKGS + [("package", "libqux", "3.0-1",
+                                                                                     dpkg_path)]))
+    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-F", "moved")]
+    assert out["gate"].new_cves[0].cause.startswith("unchanged package and paths")
+
+
+def test_a_new_gem_a_gem_install_pulls_in_fails_the_gate():
+    """Audit slice 3 #36: `gem install` re-resolves the Ruby gems, so a new dependency gem is in scope."""
+    spec = "/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications"
+    state = fixed_state(Recipe.RUBY_GEM_INSTALL, "json", "2.9.1", f"{spec}/default", FixType.RUBY_GEM, "2.19.9")
+    data = twistcli([("CVE-1", "json", "2.9.1", "gem", "high"), ("CVE-G", "newdep", "1.0.0", "gem", "high")],
+                    [("gem", "json", "2.9.1", f"{spec}/default"), ("gem", "newdep", "1.0.0", spec)])
+    text = console(data, extra="#21 5.471 Ruby CVE check OK: ruby=3.4.13 json=2.19.9")
+    out, _ = gate(state, world(text, base_pkgs=[("gem", "json", "2.9.1", f"{spec}/default")]))
+    assert out["gate"].outcome == "failed" and verdicts(out) == ["runtime-patched"]
+    assert new_cve(out) == [("CVE-G", "gate-failing")] and "/usr/local/rbenv/" in out["gate"].new_cves[0].cause
 
 
 def test_a_newly_installed_package_inside_an_edited_tree_fails_the_gate():

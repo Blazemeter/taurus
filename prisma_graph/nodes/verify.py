@@ -46,6 +46,8 @@ SEVERITIES = ("critical", "high", "medium", "low", "negligible", "unassigned")
 # recipes that move the install root: verify the old version anywhere under it
 ROOT_OF = {Recipe.DOTNET_SDK_BUMP: "/usr/share/dotnet/", Recipe.RUBY_VERSION_BUMP: "/usr/local/rbenv/",
            Recipe.JARTOOL_BUMP: "/root/.bzt/selenium-taurus/"}
+OS_TREE = "/var/lib/dpkg/"                                  # OS packages (classify.py)
+RUBY_TREES = ("/usr/local/rbenv/", "/usr/local/lib/ruby/")   # Ruby gems (classify.py)
 FAILED_FIX_RESULTS = {"FAILURE"}            # SKILL.md step 14: the build or integration broke
 
 
@@ -201,6 +203,10 @@ def _trees(fix: AppliedFix, plan: PlannedFix, deps: Deps) -> Tuple[str, ...]:
         return ("/root/.bzt/python-packages/",)
     if fix.recipe in ROOT_OF:
         return (ROOT_OF[fix.recipe],)
+    if fix.recipe is Recipe.OS_ONLY_UPGRADE:
+        return (OS_TREE,)               # apt may pull in or move any OS package
+    if fix.recipe is Recipe.RUBY_GEM_INSTALL:
+        return RUBY_TREES               # gem install may pull in or move dependency gems
     return ()
 
 
@@ -260,12 +266,14 @@ def decision_gate(state: RunState, deps: Deps) -> dict:
         elif tree:
             cause, verdict = f"in the tree {tree[0]} that {tree[1].recipe.value} re-resolves", "gate-failing"
         elif newly:
-            cause, verdict = "newly installed outside every edited tree: rebuild re-resolution", "moved"
+            # SKILL.md step 15: a new package fails unless a cause other than this run's edit is named
+            cause, verdict = "newly installed (not in the baseline inventory); no other cause named", "gate-failing"
         else:
-            cause, verdict = "moved without an edit (rebuild re-resolution)", "moved"
+            cause, verdict = "moved without an edit, outside every edited tree (rebuild re-resolution)", "moved"
         if verdict == "gate-failing":
             base_versions = [k.split("\x00")[1] for k in base_inv if k.split("\x00")[0] == f.package]
-            if _baseline_also_affected(f, base_versions, deps):
+            # drift needs a baseline version the advisory also covers; a new package has none
+            if base_versions and _baseline_also_affected(f, base_versions, deps):
                 verdict, cause = "drift", cause + "; the advisory shows the baseline version was affected too"
         gate.new_cves.append(NewCve(cve=f.cve_id, package=f.package, version=f.version, paths=paths[:5],
                                     cause=cause, verdict=verdict))
