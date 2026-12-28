@@ -46,8 +46,6 @@ SEVERITIES = ("critical", "high", "medium", "low", "negligible", "unassigned")
 # recipes that move the install root: verify the old version anywhere under it
 ROOT_OF = {Recipe.DOTNET_SDK_BUMP: "/usr/share/dotnet/", Recipe.RUBY_VERSION_BUMP: "/usr/local/rbenv/",
            Recipe.JARTOOL_BUMP: "/root/.bzt/selenium-taurus/"}
-OS_TREE = "/var/lib/dpkg/"                                  # OS packages (classify.py)
-RUBY_TREES = ("/usr/local/rbenv/", "/usr/local/lib/ruby/")   # Ruby gems (classify.py)
 FAILED_FIX_RESULTS = {"FAILURE"}            # SKILL.md step 14: the build or integration broke
 
 
@@ -203,10 +201,6 @@ def _trees(fix: AppliedFix, plan: PlannedFix, deps: Deps) -> Tuple[str, ...]:
         return ("/root/.bzt/python-packages/",)
     if fix.recipe in ROOT_OF:
         return (ROOT_OF[fix.recipe],)
-    if fix.recipe is Recipe.OS_ONLY_UPGRADE:
-        return (OS_TREE,)               # apt may pull in or move any OS package
-    if fix.recipe is Recipe.RUBY_GEM_INSTALL:
-        return RUBY_TREES               # gem install may pull in or move dependency gems
     return ()
 
 

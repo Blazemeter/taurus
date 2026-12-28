@@ -332,22 +332,19 @@ def test_a_new_os_package_an_apt_only_upgrade_pulls_in_fails_the_gate():
                     + BASE_PKGS[:2])
     out, _ = gate(os_upgrade_state(), world(console(data)))
     assert out["gate"].outcome == "failed" and new_cve(out) == [("CVE-B", "gate-failing")]
-    assert "/var/lib/dpkg/" in out["gate"].new_cves[0].cause
+    assert "newly installed" in out["gate"].new_cves[0].cause
 
 
-def test_an_os_package_an_apt_only_upgrade_moves_fails_the_gate_unless_it_is_drift():
+def test_an_os_package_that_moves_beside_an_apt_only_upgrade_is_reported_only():
+    # SKILL.md step 15: packages that moved without an edit (rebuild re-resolution) are reported, never
+    # gate-failing; the re-resolved trees are the npm overrides parent's and the wheel's requirements tree only
     dpkg_path = "/var/lib/dpkg/status"
     data = twistcli([("CVE-B", "libbar1", "2.1-1", "package", "high")],
                     [("package", "libfoo", "1.0-2", dpkg_path), ("package", "libbar1", "2.1-1", dpkg_path)]
                     + BASE_PKGS[:2])
     base = BASE_PKGS + [("package", "libbar1", "2.0-1", dpkg_path)]
     out, _ = gate(os_upgrade_state(), world(console(data), base_pkgs=base))
-    assert out["gate"].outcome == "failed" and new_cve(out) == [("CVE-B", "gate-failing")]
-    http = world(console(data), base_pkgs=base)
-    http.on("GET", r"ubuntu\.com/security/cves/CVE-B\.json$", FakeResponse(body={"packages": [
-        {"name": "libbar1", "statuses": [{"release_codename": "noble", "status": "needed", "description": ""}]}]}))
-    out, _ = gate(os_upgrade_state(), http)
-    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-B", "drift")]
+    assert out["gate"].outcome == "passed" and new_cve(out) == [("CVE-B", "moved")]
 
 
 def test_a_feed_update_on_an_unchanged_os_package_still_passes_an_apt_only_upgrade():
@@ -362,7 +359,7 @@ def test_a_feed_update_on_an_unchanged_os_package_still_passes_an_apt_only_upgra
 
 
 def test_a_new_gem_a_gem_install_pulls_in_fails_the_gate():
-    """Audit slice 3 #36: `gem install` re-resolves the Ruby gems, so a new dependency gem is in scope."""
+    """Audit slice 3 #36: a dependency gem new to the image fails the gate unless another cause is named."""
     spec = "/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications"
     state = fixed_state(Recipe.RUBY_GEM_INSTALL, "json", "2.9.1", f"{spec}/default", FixType.RUBY_GEM, "2.19.9")
     data = twistcli([("CVE-1", "json", "2.9.1", "gem", "high"), ("CVE-G", "newdep", "1.0.0", "gem", "high")],
@@ -370,7 +367,7 @@ def test_a_new_gem_a_gem_install_pulls_in_fails_the_gate():
     text = console(data, extra="#21 5.471 Ruby CVE check OK: ruby=3.4.13 json=2.19.9")
     out, _ = gate(state, world(text, base_pkgs=[("gem", "json", "2.9.1", f"{spec}/default")]))
     assert out["gate"].outcome == "failed" and verdicts(out) == ["runtime-patched"]
-    assert new_cve(out) == [("CVE-G", "gate-failing")] and "/usr/local/rbenv/" in out["gate"].new_cves[0].cause
+    assert new_cve(out) == [("CVE-G", "gate-failing")] and "newly installed" in out["gate"].new_cves[0].cause
 
 
 def test_a_newly_installed_package_inside_an_edited_tree_fails_the_gate():
