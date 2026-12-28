@@ -422,6 +422,9 @@ class RunState(BaseModel):
     counts: Optional[Counts] = None
     # SKILL.md step 15's pre-PR re-check: a count it did not verify is labelled where it is published
     recheck: Literal["not-run", "done", "failed"] = "not-run"
+    # rows the first pass called not actionable that the pre-PR re-check found fixable or
+    # rebuild-clearable, one line per package with what each pass saw: write_lesson weighs them
+    recheck_misclassified: List[str] = Field(default_factory=list)
     pr_kind: Optional[PrKind] = None
     pr_number: Optional[int] = None
     fix_branch: Optional[str] = None

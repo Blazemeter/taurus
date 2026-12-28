@@ -247,8 +247,17 @@ def summary(state: RunState, deps: Deps) -> list:
     elif state.delivery in (PrKind.R_ONLY, PrKind.NOTES_ONLY):
         out.append("  Branch image scan: none - no code change to verify")
     lesson = state.lesson
-    out.append("  Lesson recorded: " + (lesson.summary + ("" if lesson.applied else " (not committed)")
-                                        if lesson and lesson.kind == "lesson" else "none this run"))
+    if lesson and lesson.kind == "lesson" and not (lesson.applied and state.pr_number):
+        # not delivered (a failed commit, push or notes-only PR, or a dry run): the full text goes to
+        # the console, the only place it then survives (SKILL.md step 15)
+        out.append(f"  Lesson recorded: {lesson.summary} (NOT delivered - its full text for "
+                   "prisma_graph/lessons_learned.md follows)")
+        out.append(f"    section: {lesson.heading or '(new)'}")
+        if lesson.old_text:
+            out += ["    replaces:"] + [f"      {line}" for line in lesson.old_text.rstrip().splitlines()]
+        out += ["    text:"] + [f"      {line}" for line in lesson.new_text.rstrip().splitlines()]
+    else:
+        out.append("  Lesson recorded: " + (lesson.summary if lesson and lesson.kind == "lesson" else "none this run"))
     if lesson and lesson.kind == "process":
         out.append(f"  Code change needed (not a notes entry): {lesson.summary}")
         if lesson.new_text:

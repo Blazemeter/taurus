@@ -722,3 +722,71 @@ def test_counts_that_were_never_re_checked_are_labelled_in_the_report():
     state = RunState(findings=fix_state().findings, counts=counts(x=2), stop_reason="osv_recheck failed: down")
     assert "(counts not re-checked: the run stopped before the pre-PR re-check)" in \
         "\n".join(report.report(state, deps_for())["log"])
+
+
+# ---------------------------------------------------------------- step-6 lessons: met removal conditions, re-check
+
+def met_check():
+    from prisma_graph.state import PruneCheck
+    return PruneCheck(line=64, marker=" remove the npm@11 upgrade when Node 22's npm bundles glob >= 10.5.0",
+                      cves=["CVE-7"], verdict="met", evidence="Node 22.24.0 ships npm 10.9.9 with glob ^10.5.0",
+                      sources=["https://nodejs.org/dist/index.json"])
+
+
+def test_a_met_removal_condition_is_a_lesson_and_a_notes_only_pr_when_nothing_was_fixed(repo):
+    """SKILL.md step 6: a recorded condition already met is a lesson reachable with nothing fixed;
+    with R = 0 it is a notes-only PR, with R > 0 the R-only PR carries it - one PR either way."""
+    from prisma_graph.state import PruneCheck
+    llm = FakeLLM({"write_lesson": lesson_answer(summary="the npm@11 upgrade can go", heading="## OS packages",
+                                                 new_text="### npm@11 upgrade\nNode 22's npm bundles glob 10.5.0: "
+                                                          "remove the upgrade.")})
+    state = RunState(counts=counts(r=0), prune_checks=[met_check(), PruneCheck(line=9, marker="m", verdict="not-met")])
+    out = deliver.write_lesson(state, deps_for(llm=llm))
+    sent = llm.calls[0][1][1][1]
+    assert "temporary_fixes_whose_removal_condition_is_met" in sent and "glob ^10.5.0" in sent
+    assert "rejected_by" not in sent and '"m"' not in sent                  # a not-met check is not a fact
+    state = state.model_copy(update=out)
+    decided = decide(state)
+    assert decided["delivery"] is PrKind.NOTES_ONLY and "no_pr_note" not in decided
+    assert decide(state.model_copy(update={"counts": counts(r=1)}))["delivery"] is PrKind.R_ONLY
+    state = deliver_steps(state.model_copy(update=decided), deps_for(repo, allow=["git_push", "pull_request"]))
+    assert state.delivery_branch == "CVE-notes_2026-12-04" and state.lesson.applied
+    assert "### npm@11 upgrade" in git(repo, "show", f"origin/{state.delivery_branch}:{deliver.LESSONS_REL}")
+
+
+def test_a_misclassification_found_at_the_pre_pr_recheck_reaches_the_lesson_step():
+    llm = FakeLLM({"write_lesson": lesson_answer(summary="the feed's esm pocket hides a security fix")})
+    wrong = ["libfoo 1.0-1 (CVE-8): first pass: not actionable (category none); re-check: fixable - released in "
+             "noble-security 1.0-1ubuntu0.1"]
+    out = deliver.write_lesson(RunState(counts=counts(), recheck_misclassified=wrong), deps_for(llm=llm))
+    sent = llm.calls[0][1][1][1]
+    assert "misclassified_found_at_the_pre_pr_recheck" in sent and "noble-security" in sent
+    assert out["lesson"].summary == "the feed's esm pocket hides a security fix"
+
+
+def test_a_lesson_step_that_declines_leaves_no_pr():
+    """Timing (a fix published between the two passes) or a condition the marker already carries
+    is not a lesson: the model declines, and a run with nothing fixed and R = 0 opens no PR."""
+    llm = FakeLLM({"write_lesson": {"decision": "none", "why": "timing: published after the first pass"}})
+    state = RunState(counts=counts(r=0), prune_checks=[met_check()],
+                     recheck_misclassified=["libfoo 1.0-1 (CVE-8): first pass: not actionable; re-check: fixable"])
+    out = deliver.write_lesson(state, deps_for(llm=llm))
+    assert "lesson" not in out and "caveats" not in out and len(llm.calls) == 1
+    assert decide(state.model_copy(update=out))["delivery"] is None
+    assert "timing" in deliver.LESSON_SYSTEM and "removal condition" in deliver.LESSON_SYSTEM
+
+
+def test_an_undelivered_lesson_prints_its_full_text_in_the_report():
+    """SKILL.md step 15: when the push fails, the lesson text itself must survive in the console."""
+    lesson = Lesson(kind="lesson", summary="bump both urllib3 copies", heading="## Python",
+                    old_text="### Old entry\nold rule\n", new_text="### Old entry\nBump both copies.\nRe-check: x.")
+    state = RunState(findings=[finding("CVE-1")], counts=counts(), recheck="done", lesson=lesson,
+                     delivery=PrKind.NOTES_ONLY, delivery_error="push_delivery failed: rejected")
+    text = "\n".join(report.summary(state, deps_for()))
+    assert "bump both urllib3 copies (NOT delivered" in text and "section: ## Python" in text
+    assert "      old rule" in text and "      Bump both copies." in text and "      Re-check: x." in text
+    # delivered: the summary line only
+    done = state.model_copy(update={"lesson": lesson.model_copy(update={"applied": True}), "pr_number": 9,
+                                    "pr_url": "https://x/9", "delivery_error": None})
+    text = "\n".join(report.summary(done, deps_for()))
+    assert "Lesson recorded: bump both urllib3 copies" in text and "Bump both copies." not in text

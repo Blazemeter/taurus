@@ -12,6 +12,8 @@ lookups still leave not-actionable keeps its first classification. A row now fix
 - rebuild-clearable (the category-4 gate ran on it) -> R: merging this run's PR clears it;
 - anything else -> X - Y with the label `pre-pr-recheck` (found fixable here, not in this PR),
   unless the evidence gave it another blocking reason.
+Either way the first pass got the row wrong: it goes to write_lesson (`recheck_misclassified`),
+which records a classification trap and declines timing (a fix published in between).
 """
 from __future__ import annotations
 
@@ -76,11 +78,14 @@ def _recheck(state: RunState, deps: Deps) -> dict:
     caveats += ["pre-PR re-check: " + c for c in judge_caveats]
     build = scanned_build(state)
     result, now_r, now_x, held, no_fix = list(state.findings), [], [], [], []
+    wrong: dict = {}
     for i in picked:
         f = work.findings[i]
         c = f.classification
         if c.bucket is not Bucket.FIXABLE:
             continue                                   # still not actionable: the first verdict stands
+        if not c.scanner_no_fix:                       # a first-pass not-actionable row now fixable
+            _misclassified(wrong, state.findings[i], f)
         still = branch_copy(state, f) if build else None
         if c.label is Label.REBUILD_CLEARABLE and still is not None and still.version == f.version:
             # the branch build was a rebuild and still had the old version: R is not proven (the fix
@@ -109,7 +114,24 @@ def _recheck(state: RunState, deps: Deps) -> dict:
            + (f", {len(no_fix)} fixed by Ubuntu but with no fix in Prisma's record, suppression candidates "
               f"({', '.join(sorted(set(no_fix)))})" if no_fix else ""))
     return {"findings": result, "caveats": caveats,
+            "recheck_misclassified": [f"{pkg} {ver} ({', '.join(sorted(v['cves']))}): {v['text']}"
+                                      for (pkg, ver), v in wrong.items()],
             "log": [f"pre_pr_recheck: {line}" for line in judge_log if "no row has" not in line] + [log]}
+
+
+def _misclassified(wrong: dict, first: Finding, now: Finding) -> None:
+    """One entry per package and version: what the first pass concluded and what the re-check's
+    own lookups showed, so write_lesson can tell a classification trap from timing."""
+    key = (first.package, first.version)
+    if key in wrong:
+        wrong[key]["cves"].add(first.cve_id)
+        return
+    c0, c = first.classification, now.classification
+    was = c0.label.value if c0.label else f"category {c0.category}"
+    seen = "; ".join(e.detail for e in c.evidence[len(c0.evidence):] if e.detail) or c.note
+    wrong[key] = {"cves": {first.cve_id}, "text": (
+        f"first pass: not actionable ({was}{': ' + c0.note if c0.note else ''}); "
+        f"re-check: {c.label.value if c.label else 'fixable'} - {seen}")[:600]}
 
 
 def _no_pending(f: Finding) -> Finding:
