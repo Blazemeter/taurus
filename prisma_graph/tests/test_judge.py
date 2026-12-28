@@ -166,6 +166,14 @@ def test_missing_evidence_anywhere_in_the_row_blocks_rebuild_clearable(monkeypat
     out, _ = run(rows, answer(("g1", "rebuild-clearable", "released after the push", None)), monkeypatch)
     assert out["findings"][0].classification.label is Label.INCONCLUSIVE
     assert "missing evidence" in " ".join(out["log"])
+    # one verdict covers the group: missing evidence on a CVE that is not the group's first row blocks R too
+    first = row(label=Label.INCONCLUSIVE, verdict="inconclusive")
+    second = row("CVE-2", label=Label.INCONCLUSIVE, verdict="inconclusive")
+    second.classification.evidence[-1] = Evidence(kind=Pending.R_GATE, verdict="inconclusive", missing=True,
+                                                  detail="Launchpad has no publication")
+    out, _ = run([first, second], answer(("g1", "rebuild-clearable", "late", None)), monkeypatch)
+    assert [f.classification.label for f in out["findings"]] == [Label.INCONCLUSIVE, Label.INCONCLUSIVE]
+    assert "missing evidence" in " ".join(out["log"])
 
 
 def test_a_fix_published_inside_the_build_window_is_never_rebuild_clearable_even_with_a_lesson(monkeypatch):

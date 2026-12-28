@@ -153,11 +153,12 @@ def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -
     if not j.reason.strip():
         return None, "gave no reason: the code's verdict stands"
     c = rows[0].classification
-    if j.verdict == "rebuild-clearable" and c.label is not Label.REBUILD_CLEARABLE:
-        if _missing_evidence(c):
+    promoted = [r.classification for r in rows if r.classification.label is not Label.REBUILD_CLEARABLE]
+    if j.verdict == "rebuild-clearable" and promoted:      # one verdict covers every row of the group
+        if any(_missing_evidence(x) for x in promoted):
             return None, ("rebuild-clearable on missing evidence (a lookup failed or a fact is unknown), which is "
                           "never proof: the code's verdict stands")
-        if any(_in_window(r.classification) for r in rows):      # one verdict covers every row of the group
+        if any(_in_window(x) for x in promoted):
             return None, ("rebuild-clearable on a fix published inside the master build window, which is never R "
                           "(not even with a lesson): the code's verdict stands")
         if c.label is None and not j.lesson:
