@@ -18,10 +18,11 @@
 from __future__ import annotations
 
 import ast
+import difflib
 import json
 import re
 from pathlib import Path
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Set
 
 from pydantic import BaseModel, field_validator
 
@@ -187,13 +188,18 @@ def missing_markers(old: dict, new: dict, tool_dirs) -> List[tuple]:
         run = next((i for i in range(write, -1, -1) if lines[i].startswith("RUN ")), write)
         out += [("Dockerfile", run + 1, f'new override "{k}" for {tool_dir}') for k in added
                 if not _marked(lines, run, k)]
-    # whole instructions, not first lines: many RUNs share a first line (`RUN eval "$(... rbenv init -)" && \`)
-    old_runs = {t for _, t in dockerfile_steps(df_old) if t.startswith("RUN ")}
-    old_unpinned = {_unpinned(t) for t in old_runs}
-    for start, text in dockerfile_steps(df_new):
-        # an exact pin version change on an existing step (an os-pin-bump) is not a new step
-        if not text.startswith("RUN ") or text in old_runs or _unpinned(text) in old_unpinned:
-            continue
+    # whole instructions, not first lines: many RUNs share a first line (`RUN eval "$(... rbenv init -)" && \`).
+    # Old and new RUNs are aligned: an inserted RUN is new; an edited one (a .deps.json sed retarget, an
+    # exact pin version change) is flagged only when it gains temporary-fix work it did not have before
+    old_runs = [t for _, t in dockerfile_steps(df_old) if t.startswith("RUN ")]
+    new_runs = [(s, t) for s, t in dockerfile_steps(df_new) if t.startswith("RUN ")]
+    candidates = []
+    ops = difflib.SequenceMatcher(None, old_runs, [t for _, t in new_runs], autojunk=False).get_opcodes()
+    for tag, i1, i2, j1, j2 in ops:
+        had = {w for t in old_runs[i1:i2] for w in _temporary_work(t)}
+        candidates += [s for s, t in new_runs[j1:j2]
+                       if tag == "insert" or (tag == "replace" and _temporary_work(t) - had)]
+    for start in candidates:
         i = start - 1
         step, j = lines[i], i
         while step.rstrip().endswith("\\") and j + 1 < len(lines):
@@ -218,9 +224,11 @@ def missing_markers(old: dict, new: dict, tool_dirs) -> List[tuple]:
     return out
 
 
-def _unpinned(instruction: str) -> str:
-    """The instruction with every exact apt pin's version blanked (`pkg=1.2-3` -> `pkg=`)."""
-    return re.sub(r"(?<=[\w.+-])=\d[^\s;&|\\'\"]*", "=", instruction)
+def _temporary_work(instruction: str) -> Set[str]:
+    """The temporary-fix commands (TEMPORARY_RUN) of a RUN, each up to the next `&&` / `;` / `|`, with
+    every number blanked: a changed version (a sed retarget, a pin bump) is the same work."""
+    return {re.sub(r"\d+", "0", re.split(r"&&|;|\|", instruction[m.start():], maxsplit=1)[0]).strip()
+            for m in TEMPORARY_RUN.finditer(instruction)}
 
 
 def _req_name(line: str) -> Optional[str]:

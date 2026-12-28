@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from prisma_graph import classify
@@ -33,7 +32,6 @@ from prisma_graph.evidence import dpkg, versions
 from prisma_graph.evidence.npm import tool_dir_of
 from prisma_graph.evidence.pypi_osv import matching, osv_vulns
 from prisma_graph.evidence.ubuntu import FEED
-from prisma_graph.fixes import gitops
 from prisma_graph.scanparse import parse_json
 from prisma_graph.state import (AppliedFix, BranchBuild, Bucket, Evidence, Finding, FixType, FixVerdict, GateResult,
                                 Label, NewCve, Pending, PlannedFix, Recipe, RunState)
@@ -169,7 +167,8 @@ def branch_scan(state: RunState, deps: Deps) -> dict:
     # keep the evidence the gate needs, not the 3 MB console
     note = f"Ruby CVE check OK: {ruby[-1]}" if ruby else ""
     return {"branch_findings": [f.model_copy(update={"raw": {"packageType": f.raw.get("packageType")}}) for f in findings],
-            "branch_inventory": inventory, "caveats": caveats, "ruby_check": note,
+            "branch_inventory": inventory, "branch_steps": build_steps(console), "caveats": caveats,
+            "ruby_check": note,
             "log": [f"branch_scan: #{build.number} {len(distinct)} vulnerabilities (console total {total}), "
                     f"image {image_id}" + (f"; {note}" if note else "")]}
 
@@ -305,8 +304,7 @@ def decision_gate(state: RunState, deps: Deps) -> dict:
     else:
         gate.outcome, gate.reason = "failed", "no applied fix to verify"
         update = {"stop_reason": "decision gate failed: no applied fix to verify"}
-    first_edit, base_steps = _dockerfile_edit(state, deps)
-    findings, settled, disproved = settle_rebuild(state, _mark(state, gate), gate, first_edit, base_steps)
+    findings, settled, disproved = settle_rebuild(state, _mark(state, gate), gate)
     update.update({"gate": gate, "findings": findings, "disproved": disproved,
                    "log": [f"decision_gate: {gate.outcome} - {gate.reason}; {gate.aggregate}"] + settled})
     return update
@@ -365,59 +363,62 @@ def dockerfile_steps(dockerfile: str) -> List[Tuple[int, str]]:
     return out
 
 
-def first_rebuilt_line(old: str, new: str) -> Optional[int]:
-    """The base Dockerfile line of the first instruction whose build cache this commit breaks (every
-    instruction after it is rebuilt by the branch build); None when no instruction changed. Comment
-    lines never break the cache. A global ARG (before the first FROM) breaks it only where a stage
-    redeclares or a FROM uses that ARG."""
-    def split(text):
-        ins = dockerfile_steps(text)
-        at = next((i for i, (_, t) in enumerate(ins) if t.upper().startswith("FROM ")), len(ins))
-        return ins[:at], ins[at:]
-
-    (g_old, r_old), (g_new, r_new) = split(old), split(new)
-    # instructions only added after the last one: nothing of the base is rebuilt
-    lines = [line for i, (line, text) in enumerate(r_old) if i >= len(r_new) or r_new[i][1] != text][:1]
-    changed = {t for _, t in g_old} ^ {t for _, t in g_new}
-    names = {m.group(1) for t in changed for m in [re.match(r"ARG\s+([A-Za-z_]\w*)", t)] if m}
-    if any(not re.match(r"ARG\s", t) for t in changed):
-        lines.append(r_old[0][0] if r_old else 1)      # a global line that is not an ARG: assume all rebuilt
-    for name in names:
-        use = re.compile(rf"^ARG {name}(=|$)|^FROM .*\$\{{?{name}\b")
-        lines += [line for line, text in r_old if use.search(text)][:1]
-    return min(lines) if lines else None
+# the branch build console's Dockerfile steps and whether each ran or came from the layer cache:
+# BuildKit `#N [stage a/b] RUN ...` then `#N CACHED` (or `#N DONE 1.2s` when it ran); the classic
+# builder `Step k/n : RUN ...` then ` ---> Using cache` (or ` ---> Running in <id>`)
+BK_STEP = re.compile(r"(?:^|\s)#(\d+) \[[^\]]*?\d+/\d+\] (\S.*)$")
+BK_STATUS = re.compile(r"(?:^|\s)#(\d+) (CACHED|DONE|ERROR|CANCELED)\b")
+CLASSIC_STEP = re.compile(r"Step \d+/\d+ : (\S.*)$")
+# a variable BuildKit may print expanded (it substitutes known ARG / ENV values in a RUN's name)
+VAR = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_]\w*")
 
 
-def _dockerfile_edit(state: RunState, deps: Deps) -> Tuple[Optional[int], List[Tuple[int, str]]]:
-    """(first base Dockerfile line the fix commit rebuilds, the base Dockerfile's instructions), from
-    the fix worktree. (None, []) when there is no Dockerfile edit or it cannot be read."""
-    if not state.worktree:
-        return None, []
-    try:
-        wt = Path(state.worktree)
-        old = gitops.git(deps.run, wt, "show", "HEAD~1:Dockerfile")
-        new = gitops.git(deps.run, wt, "show", "HEAD:Dockerfile")
-    except Exception:  # noqa: BLE001 - unknown: settle_rebuild treats every row as maybe cached
-        return None, []
-    return first_rebuilt_line(old, new), dockerfile_steps(old)
+def build_steps(console: str) -> Dict[str, str]:
+    """{instruction text (whitespace collapsed): "ran" | "cached" | "unknown"} for every Dockerfile
+    step the console shows. A text seen more than once is "ran" only when every occurrence ran."""
+    seen: Dict[str, Set[str]] = {}
+    vertex: Dict[str, str] = {}          # BuildKit step id -> its instruction (ids restart per build)
+    classic = None
+    for line in console.splitlines():
+        m = BK_STEP.search(line)
+        if m:
+            vertex[m.group(1)] = text = " ".join(m.group(2).split())
+            seen.setdefault(text, set())
+            continue
+        m = BK_STATUS.search(line)
+        if m and m.group(1) in vertex:
+            seen[vertex[m.group(1)]].add({"CACHED": "cached", "DONE": "ran"}.get(m.group(2), "unknown"))
+            continue
+        m = CLASSIC_STEP.search(line)
+        if m:
+            classic = " ".join(m.group(1).split())
+            seen.setdefault(classic, set())
+        elif classic and "---> Using cache" in line:
+            seen[classic].add("cached")
+            classic = None
+        elif classic and "---> Running in " in line:
+            seen[classic].add("ran")
+            classic = None
+    return {t: "ran" if s == {"ran"} else "cached" if "cached" in s else "unknown" for t, s in seen.items()}
 
 
-def maybe_cached(c, first_edit: Optional[int], base_steps: List[Tuple[int, str]]) -> bool:
-    """Could the branch build have reused a cached layer for the row's install step? Yes when the
-    commit rebuilt nothing of the Dockerfile, or a step that installs the row is unknown or at or
-    before the first rebuilt line."""
-    if first_edit is None or not c.install_steps:
-        return True
+def ran_in_branch(c, steps: Dict[str, str]) -> bool:
+    """Did the branch build run (not take from its layer cache) every master-log step that installs
+    the row? taurus-branch-builder keeps its cache across builds and the graph re-applies the same
+    unmerged fix run after run, so a step after the edit can be a cache hit of an earlier identical
+    branch build. Unknown steps, a step the console does not show or an unreadable console: no."""
+    if not steps or not c.install_steps:
+        return False
     for step in c.install_steps:
-        text = " ".join(step.split())
-        line = next((n for n, t in base_steps if t == text or (len(text) >= 40 and t.startswith(text))), None)
-        if line is None or line <= first_edit:
-            return True
-    return False
+        parts = VAR.split(" ".join(step.split()))
+        pattern = re.compile(".*?".join(re.escape(p) for p in parts), re.DOTALL)
+        found = [s for t, s in steps.items() if pattern.fullmatch(t)]
+        if not found or any(s != "ran" for s in found):
+            return False
+    return True
 
 
-def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult,
-                   first_edit: Optional[int] = None, base_steps: Optional[List[Tuple[int, str]]] = None
+def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult
                    ) -> Tuple[List[Finding], List[str], List[str]]:
     """The branch build IS a rebuild, so its scan settles every row left to the rebuild (SKILL.md
     step 15: R is only what a rebuild actually clears):
@@ -427,10 +428,10 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult,
       flags it: not-landed, a suppression candidate (scanner_lag), never R;
     - flagged at the same version: inconclusive when the row's install step may come from a cached
       layer (taurus-branch-builder reuses cached layers while master builds --no-cache, so the old
-      version is not proof either way, and never a disproved conclusion): no Dockerfile edit this run,
-      or the step is unknown or at or before `first_edit` (the first base line the commit rebuilds).
-      A step after it was rebuilt, and an exact apt pin forces that version on master too: there
-      the same version is proof, not-landed;
+      version is not proof either way, and never a disproved conclusion): unless the branch build
+      console shows that every step installing the row ran, not CACHED (`state.branch_steps`).
+      A step that ran, and an exact apt pin that forces that version on master too: there the
+      same version is proof, not-landed;
     - flagged below the fix, or with an unknown fix version: not-landed, it needs a code change
       (or a human to check).
     Returns (findings, log lines, disproved): one line per package whose rebuild conclusion the scan
@@ -461,7 +462,7 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult,
                     text = f"{where} rebuilt the image and the scan no longer flags it"
                     c = relabel(f, c, "now rebuild-clearable", Label.REBUILD_CLEARABLE, text=text, evidence=[
                         *c.evidence, Evidence(kind=Pending.R_GATE, verdict="rebuild-clearable", detail=text)])
-            elif b.version == f.version and not c.pins and maybe_cached(c, first_edit, base_steps or []):
+            elif b.version == f.version and not c.pins and not ran_in_branch(c, state.branch_steps):
                 # taurus-branch-builder reuses cached layers, master builds --no-cache: the same old version
                 # on the branch proves neither way (vulnerability_history.md), so no lesson is drawn from it
                 text = (f"{where} still installed {b.version}, but the branch build may have reused cached "
@@ -470,8 +471,7 @@ def settle_rebuild(state: RunState, findings: List[Finding], gate: GateResult,
                             evidence=[*c.evidence, Evidence(kind=Pending.R_GATE, verdict="inconclusive", detail=text)])
             elif b.version == f.version:
                 why = ("an exact apt pin installs that version on master too" if c.pins else
-                       f"its install step comes after Dockerfile line {first_edit}, the first one the fix "
-                       "edited, so the branch build ran it without cache")
+                       "the branch build ran its install step, not a cached layer")
                 c = relabel(f, c, "same version on a rebuilt step", Label.NOT_LANDED,
                             text=f"{where} still installed {b.version}: {why}; a rebuild does not clear it")
             else:

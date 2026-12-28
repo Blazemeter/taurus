@@ -412,6 +412,9 @@ class RunState(BaseModel):
     branch_build: Optional[BranchBuild] = None
     branch_findings: List[Finding] = Field(default_factory=list)
     branch_inventory: Dict[str, List[str]] = Field(default_factory=dict)   # "name\x00version" -> paths
+    # the branch build console's Dockerfile steps: {instruction: "ran" | "cached" | "unknown"}
+    # (verify.build_steps); settle_rebuild takes the same version as proof only on a step that ran
+    branch_steps: Dict[str, str] = Field(default_factory=dict)
     ruby_check: str = ""        # the printed `Ruby CVE check OK: ...` line of the branch build, if any
     gate: Optional[GateResult] = None
     # earlier conclusions the branch scan disproved (a rebuild-clearable row the rebuild did not

@@ -125,10 +125,11 @@ The branch build is itself a rebuild, so its scan settles
 every row left to the rebuild: gone means rebuild-clearable; still flagged at a newer version
 means the scanner lags the distro (not-landed, a suppression candidate, never R); still flagged
 at the same version is inconclusive, not proof either way, when its install step may come from a
-cached layer (taurus-branch-builder reuses cached layers while master builds `--no-cache`): no
-Dockerfile edit this run, or the step is unknown or at or before the first instruction the fix
-changed. A step after that was rebuilt, and an exact apt pin installs that version on master too:
-there the same version is not-landed, a disproved conclusion for the lesson step.
+cached layer (taurus-branch-builder reuses cached layers while master builds `--no-cache`): the
+step is unknown, or the branch build console does not show that it ran (BuildKit `#N CACHED`,
+classic ` ---> Using cache`, or not found). A step that ran, and an exact apt pin installs that
+version on master too: there the same version is not-landed, a disproved conclusion for the
+lesson step.
 
 `jenkins_trigger` covers every Jenkins job the run triggers: the baseline scan and
 `taurus-branch-builder`. The equivalent of telling the skill "don't push, don't create

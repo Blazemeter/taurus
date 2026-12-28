@@ -115,15 +115,17 @@ def _flat(text: str) -> str:
 
 def recorded(marker: str, lessons: str) -> bool:
     """Does lessons_learned.md already record this met removal marker: every condition of it
-    (the text after "when" / "once") appears in the file, and so does the package when the marker
-    names one (`remove "<pkg>" when ...`)? prune_check is report-only, so a met marker stays met
-    every run: once recorded it is not given to the lesson step again (no notes-only PR every run)."""
-    text = _flat(lessons)
+    (the text after "when" / "once") appears in one `### ` entry of the file, and so does the
+    package, in that same entry, when the marker names one (`remove "<pkg>" when ...`)? prune_check
+    is report-only, so a met marker stays met every run: once recorded it is not given to the lesson
+    step again (no notes-only PR every run)."""
+    # one entry: a `### ` heading up to the next `## ` / `### ` heading
+    entries = [_flat(e) for e in re.split(r"^(?=##+ )", lessons, flags=re.MULTILINE) if e.startswith("### ")]
     # several markers of one comment block are joined with " / " (prune.find_markers)
     for part in re.split(r" / (?=(?:\w+:\s*)?remove\b)", marker, flags=re.IGNORECASE):
         m = re.search(r'\bremove\b(?:\s+"([^"]+)")?.*?\b(?:when|once)\b\s+(.*)', part, re.IGNORECASE)
         cond = _flat(m.group(2)).rstrip(".:;") if m else ""
-        if not cond or cond not in text or (m.group(1) and _flat(m.group(1)) not in text):
+        if not cond or not any(cond in e and (not m.group(1) or _flat(m.group(1)) in e) for e in entries):
             return False
     return True
 

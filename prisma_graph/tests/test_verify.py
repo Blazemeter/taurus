@@ -479,42 +479,65 @@ def test_the_same_version_on_a_cached_branch_build_is_inconclusive_never_disprov
     assert deliver.decide_delivery(state, deps_for())["delivery"] is not deliver.PrKind.R_ONLY
 
 
-BASE_DF = ("ARG SDK=1\nFROM ubuntu:24.04 AS base\nRUN apt-get update && \\\n    apt-get install -y libearly\n"
-           "FROM base AS later\nARG SDK\n# a comment\nRUN apt-get install -y liblate\n")
-EARLY, LATE = "RUN apt-get update &&     apt-get install -y libearly", "RUN apt-get install -y liblate"
+BRANCH_STEPS = """[2026-12-28T10:00:01.000Z] #7 [system-deps 2/9] RUN apt-get update &&     apt-get install -y libran
+#7 0.512 Setting up libran (1.0) ...
+#7 DONE 12.3s
+#8 [system-deps 3/9] RUN apt-get install -y libcached
+#8 CACHED
+#9 [system-deps 4/9] RUN curl -fsSL https://deb.example/setup_22.x &&     apt-get install -y nodejs
+#9 DONE 3.0s
+#10 [a 1/2] RUN apt-get install -y libtwice
+#10 DONE 1.0s
+#11 [b 1/2] RUN apt-get install -y libtwice
+#11 CACHED
+#12 [b 2/2] RUN apt-get install -y libfailed
+#12 ERROR: process did not complete successfully
+"""
+RAN = "RUN apt-get update &&     apt-get install -y libran"        # the master log keeps the indent
+CACHED = "RUN apt-get install -y libcached"
+NODE = "RUN curl -fsSL https://deb.example/setup_${NODE_VERSION}.x &&     apt-get install -y nodejs"
 
 
-def test_the_first_rebuilt_line_follows_the_build_cache_not_comments():
-    assert verify.first_rebuilt_line(BASE_DF, BASE_DF.replace("# a comment", "# another")) is None
-    assert verify.first_rebuilt_line(BASE_DF, BASE_DF + "RUN echo new\n") is None       # only added at the end
-    assert verify.first_rebuilt_line(BASE_DF, BASE_DF.replace("liblate", "liblate2")) == 8
-    # a global ARG breaks the cache where a stage redeclares it, not at its own line
-    assert verify.first_rebuilt_line(BASE_DF, BASE_DF.replace("ARG SDK=1", "ARG SDK=2")) == 6
-    assert verify.dockerfile_steps(BASE_DF)[2] == (3, " ".join(EARLY.split()))   # the log keeps the indent
+def test_build_steps_reads_buildkit_and_classic_consoles():
+    steps = verify.build_steps(BRANCH_STEPS)
+    assert steps["RUN apt-get update && apt-get install -y libran"] == "ran"
+    assert steps["RUN apt-get install -y libcached"] == "cached"
+    assert steps["RUN apt-get install -y libtwice"] == "cached"         # one occurrence cached: not proof
+    assert steps["RUN apt-get install -y libfailed"] == "unknown"
+    classic = ("Step 4/9 : RUN apt-get install -y liba\n ---> Running in 1f2e3d\nSetting up liba (1.0) ...\n"
+               "Step 5/9 : RUN apt-get install -y libb\n ---> Using cache\n ---> 0a1b2c\n"
+               "Step 6/9 : COPY x /x\n")
+    assert verify.build_steps(classic) == {"RUN apt-get install -y liba": "ran", "RUN apt-get install -y libb": "cached",
+                                           "COPY x /x": "unknown"}
+    # the real taurus-branch-builder console (BuildKit): a step with output but no DONE in the excerpt
+    real = verify.build_steps((FIXTURES / "branch_build_603_excerpt.txt").read_text())
+    assert list(real.values()) == ["unknown"] and next(iter(real)).startswith('RUN eval "$(/usr/local/rbenv/bin/rbenv')
 
 
-def test_the_same_version_on_a_step_the_branch_build_rebuilt_is_proof_not_cache():
-    """Review of d8d20308: inconclusive only where the branch build could have reused a cached layer;
-    a step after the first edited line was rebuilt, so the same version there disproves the rebuild."""
+def test_the_same_version_is_proof_only_on_a_step_the_branch_build_ran():
+    """Review of db58f397: taurus-branch-builder keeps its layer cache and the graph re-applies the same
+    unmerged fix every run, so a step after the edit can be a cache hit. The same version is proof
+    (not-landed, disproved) only when the console shows the row's install step ran; a CACHED step, one
+    the console does not show, one cached in another stage or an unknown step stays inconclusive."""
     def step_row(pkg, steps):
         r = os_row(f"CVE-{pkg}", pkg, "1.0", Label.REBUILD_CLEARABLE)
         r.classification.install_steps = steps
         return r
-    rows = [step_row("late", [LATE]), step_row("early", [EARLY]), step_row("both", [EARLY, LATE]),
-            step_row("unknown", [])]
-    state = fixed_state(findings=rows).model_copy(update={"branch_findings": [
-        Finding(cve_id=f"CVE-{p}", severity="medium", package=p, version="1.0", path="/var/lib/dpkg/status")
-        for p in ("late", "early", "both", "unknown")]})
-    base = verify.dockerfile_steps(BASE_DF)
-    out, log, disproved = verify.settle_rebuild(state, state.findings, GateResult(outcome="passed"), 6, base)
-    by = {f.package: f.classification for f in out}
-    assert by["late"].label is Label.NOT_LANDED and "after Dockerfile line 6" in by["late"].note
-    assert [d.split(" (")[0] for d in disproved] == ["late 1.0"]
-    for pkg in ("early", "both", "unknown"):           # at or before the edit, or not known: maybe cached
+    rows = [step_row("ran", [RAN]), step_row("node", [NODE]), step_row("cached", [CACHED]),
+            step_row("both", [RAN, CACHED]), step_row("twice", ["RUN apt-get install -y libtwice"]),
+            step_row("missing", ["RUN apt-get install -y libelsewhere"]), step_row("unknown", [])]
+    flagged = [(f"CVE-{r.package}", r.package, "1.0", "package", "medium") for r in rows]
+    out, final = gate(fixed_state(findings=[row(), *rows]),
+                      world(console(twistcli(flagged, AFTER), extra=BRANCH_STEPS)))
+    by = {f.package: f.classification for f in final.findings}
+    for pkg in ("ran", "node"):                 # BuildKit prints ${NODE_VERSION} expanded: still the step
+        assert by[pkg].label is Label.NOT_LANDED and "ran its install step, not a cached layer" in by[pkg].note
+    assert sorted(d.split(" (")[0] for d in out["disproved"]) == ["node 1.0", "ran 1.0"]
+    for pkg in ("cached", "both", "twice", "missing", "unknown"):
         assert by[pkg].label is Label.INCONCLUSIVE and "may have reused cached layers" in by[pkg].note
-    # no Dockerfile edit this run: every same-version row may be cached
-    out, _, disproved = verify.settle_rebuild(state, state.findings, GateResult(outcome="passed"), None, base)
-    assert {f.classification.label for f in out} == {Label.INCONCLUSIVE} and disproved == []
+    # no step lines in the console (or none kept): every same-version row may be cached
+    out, final = gate(fixed_state(findings=[row(), *rows]), world(console(twistcli(flagged, AFTER))))
+    assert out["disproved"] == [] and final.branch_steps == {}
 
 
 def test_an_exactly_pinned_row_at_the_same_version_is_not_landed_never_cached():
@@ -523,18 +546,6 @@ def test_an_exactly_pinned_row_at_the_same_version_is_not_landed_never_cached():
     pinned.classification.pins = {"pinned": "RUN apt-get install -y pinned=1.0"}
     _, _, by = settled([pinned], [("CVE-P", "pinned", "1.0", "package", "medium")])
     assert by["pinned"].label is Label.NOT_LANDED and "exact apt pin" in by["pinned"].note
-
-
-def test_the_fix_worktree_gives_the_first_rebuilt_line(tmp_path):
-    from prisma_graph.tests.fakes import Shell, git_repo
-    repo = git_repo(tmp_path, {"Dockerfile": BASE_DF})
-    (repo / "Dockerfile").write_text(BASE_DF.replace("liblate", "liblate2"))
-    import subprocess
-    subprocess.run(["git", "commit", "-qam", "fix"], cwd=repo, check=True)
-    state = RunState(worktree=str(repo))
-    first, base = verify._dockerfile_edit(state, make_deps(run=Shell()))
-    assert first == 8 and base == verify.dockerfile_steps(BASE_DF)
-    assert verify._dockerfile_edit(RunState(), make_deps()) == (None, [])
 
 
 def test_an_in_window_row_the_branch_scan_shows_gone_is_still_promoted_on_that_evidence():

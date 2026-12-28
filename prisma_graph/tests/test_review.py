@@ -428,6 +428,27 @@ def test_an_exact_pin_version_change_on_an_existing_step_is_not_a_new_temporary_
         ["new temporary RUN step"]
 
 
+def test_an_edited_run_is_flagged_only_when_it_gains_temporary_fix_work():
+    """Review of db58f397: old and new RUNs are aligned. Moving the dotnet-watch .deps.json sed target
+    (17.14.28 -> 17.14.30, SKILL.md .NET step 3) edits a permanent patch: no marker asked. A gem-install
+    RUN inserted with an existing RUN's first line is new; an edited RUN that gains a gem install is too."""
+    old = {"Dockerfile": REPO_FILES["Dockerfile"]}
+    watch = "    xargs -r sed -i 's/17\\.10\\.41/17.14.28/g'\n"
+    assert watch in old["Dockerfile"]
+    moved = {"Dockerfile": old["Dockerfile"].replace(watch, watch.replace("17.14.28", "17.14.30"))}
+    assert review.missing_markers(old, moved, {}) == []
+    head = 'RUN eval "$(${RBENV_ROOT}/bin/rbenv init -)" && \\\n'
+    at = old["Dockerfile"].index(head)
+    inserted = {"Dockerfile": old["Dockerfile"][:at] + head + "    gem install erb -v 4.0.5 --no-document\n"
+                + moved["Dockerfile"][at:]}
+    found = review.missing_markers(old, inserted, {})
+    assert [w for _, _, w in found] == ["new temporary RUN step"]
+    assert found[0][1] == old["Dockerfile"][:at].count("\n") + 1          # the inserted RUN's own line
+    gains = {"Dockerfile": old["Dockerfile"].replace(watch, watch.rstrip("\n") + " && \\\n"
+                                                     "    gem install erb -v 4.0.5 --no-document\n")}
+    assert [w for _, _, w in review.missing_markers(old, gains, {})] == ["new temporary RUN step"]
+
+
 # ---------------------------------------------------------------- appeasement in an accepted change
 
 ROSLYN_SED = "[ -f \"$f\" ] && sed -i 's/17\\.10\\.41/17.14.28/g' \"$f\" || true; \\"

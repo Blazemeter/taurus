@@ -777,6 +777,14 @@ def test_a_met_removal_condition_already_in_the_lessons_is_not_given_again(tmp_p
     assert not deliver.recorded(' remove "semver" when Node 22\'s npm bundles glob >= 10.5.0', text)
     assert not deliver.recorded(met_check().marker + " / remove x when y holds.", text)
     assert not deliver.recorded(" remove when something else happens", text)
+    # the condition and the package must be recorded in the same `### ` entry
+    split = ("## OS packages\n\n### glob\nglob is bundled.\n\n### npm@11 upgrade\nThe condition \"Node 22's npm "
+             "bundles >= 10.5.0\" is met.\n")
+    marker = ' remove "glob" when Node 22\'s npm bundles >= 10.5.0'
+    assert not deliver.recorded(marker, split)
+    assert deliver.recorded(marker, split.replace("is met.", "is met: remove the glob fix."))
+    # text outside every `### ` entry (a section intro) records nothing
+    assert not deliver.recorded(marker, "## glob: Node 22's npm bundles >= 10.5.0\n")
 
 
 def test_a_misclassification_found_at_the_pre_pr_recheck_reaches_the_lesson_step():
