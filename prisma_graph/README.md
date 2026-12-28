@@ -124,8 +124,11 @@ the image runs the fix (it still runs the vulnerable version until the next rebu
 The branch build is itself a rebuild, so its scan settles
 every row left to the rebuild: gone means rebuild-clearable; still flagged at a newer version
 means the scanner lags the distro (not-landed, a suppression candidate, never R); still flagged
-at the same version is inconclusive, not proof either way: taurus-branch-builder may reuse cached
-layers while master builds `--no-cache`, so no lesson is drawn from it.
+at the same version is inconclusive, not proof either way, when its install step may come from a
+cached layer (taurus-branch-builder reuses cached layers while master builds `--no-cache`): no
+Dockerfile edit this run, or the step is unknown or at or before the first instruction the fix
+changed. A step after that was rebuilt, and an exact apt pin installs that version on master too:
+there the same version is not-landed, a disproved conclusion for the lesson step.
 
 `jenkins_trigger` covers every Jenkins job the run triggers: the baseline scan and
 `taurus-branch-builder`. The equivalent of telling the skill "don't push, don't create

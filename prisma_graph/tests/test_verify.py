@@ -479,6 +479,64 @@ def test_the_same_version_on_a_cached_branch_build_is_inconclusive_never_disprov
     assert deliver.decide_delivery(state, deps_for())["delivery"] is not deliver.PrKind.R_ONLY
 
 
+BASE_DF = ("ARG SDK=1\nFROM ubuntu:24.04 AS base\nRUN apt-get update && \\\n    apt-get install -y libearly\n"
+           "FROM base AS later\nARG SDK\n# a comment\nRUN apt-get install -y liblate\n")
+EARLY, LATE = "RUN apt-get update &&     apt-get install -y libearly", "RUN apt-get install -y liblate"
+
+
+def test_the_first_rebuilt_line_follows_the_build_cache_not_comments():
+    assert verify.first_rebuilt_line(BASE_DF, BASE_DF.replace("# a comment", "# another")) is None
+    assert verify.first_rebuilt_line(BASE_DF, BASE_DF + "RUN echo new\n") is None       # only added at the end
+    assert verify.first_rebuilt_line(BASE_DF, BASE_DF.replace("liblate", "liblate2")) == 8
+    # a global ARG breaks the cache where a stage redeclares it, not at its own line
+    assert verify.first_rebuilt_line(BASE_DF, BASE_DF.replace("ARG SDK=1", "ARG SDK=2")) == 6
+    assert verify.dockerfile_steps(BASE_DF)[2] == (3, " ".join(EARLY.split()))   # the log keeps the indent
+
+
+def test_the_same_version_on_a_step_the_branch_build_rebuilt_is_proof_not_cache():
+    """Review of d8d20308: inconclusive only where the branch build could have reused a cached layer;
+    a step after the first edited line was rebuilt, so the same version there disproves the rebuild."""
+    def step_row(pkg, steps):
+        r = os_row(f"CVE-{pkg}", pkg, "1.0", Label.REBUILD_CLEARABLE)
+        r.classification.install_steps = steps
+        return r
+    rows = [step_row("late", [LATE]), step_row("early", [EARLY]), step_row("both", [EARLY, LATE]),
+            step_row("unknown", [])]
+    state = fixed_state(findings=rows).model_copy(update={"branch_findings": [
+        Finding(cve_id=f"CVE-{p}", severity="medium", package=p, version="1.0", path="/var/lib/dpkg/status")
+        for p in ("late", "early", "both", "unknown")]})
+    base = verify.dockerfile_steps(BASE_DF)
+    out, log, disproved = verify.settle_rebuild(state, state.findings, GateResult(outcome="passed"), 6, base)
+    by = {f.package: f.classification for f in out}
+    assert by["late"].label is Label.NOT_LANDED and "after Dockerfile line 6" in by["late"].note
+    assert [d.split(" (")[0] for d in disproved] == ["late 1.0"]
+    for pkg in ("early", "both", "unknown"):           # at or before the edit, or not known: maybe cached
+        assert by[pkg].label is Label.INCONCLUSIVE and "may have reused cached layers" in by[pkg].note
+    # no Dockerfile edit this run: every same-version row may be cached
+    out, _, disproved = verify.settle_rebuild(state, state.findings, GateResult(outcome="passed"), None, base)
+    assert {f.classification.label for f in out} == {Label.INCONCLUSIVE} and disproved == []
+
+
+def test_an_exactly_pinned_row_at_the_same_version_is_not_landed_never_cached():
+    """The pin forces the same version on master too: the cached-layer caveat does not apply."""
+    pinned = os_row("CVE-P", "pinned", "1.0", Label.INCONCLUSIVE, "inconclusive")
+    pinned.classification.pins = {"pinned": "RUN apt-get install -y pinned=1.0"}
+    _, _, by = settled([pinned], [("CVE-P", "pinned", "1.0", "package", "medium")])
+    assert by["pinned"].label is Label.NOT_LANDED and "exact apt pin" in by["pinned"].note
+
+
+def test_the_fix_worktree_gives_the_first_rebuilt_line(tmp_path):
+    from prisma_graph.tests.fakes import Shell, git_repo
+    repo = git_repo(tmp_path, {"Dockerfile": BASE_DF})
+    (repo / "Dockerfile").write_text(BASE_DF.replace("liblate", "liblate2"))
+    import subprocess
+    subprocess.run(["git", "commit", "-qam", "fix"], cwd=repo, check=True)
+    state = RunState(worktree=str(repo))
+    first, base = verify._dockerfile_edit(state, make_deps(run=Shell()))
+    assert first == 8 and base == verify.dockerfile_steps(BASE_DF)
+    assert verify._dockerfile_edit(RunState(), make_deps()) == (None, [])
+
+
 def test_an_in_window_row_the_branch_scan_shows_gone_is_still_promoted_on_that_evidence():
     """The window refusal binds the model (judge_rebuild); the branch scan is evidence: gone, the gate
     passed and this run did not edit it -> rebuild-clearable."""

@@ -36,6 +36,7 @@ from prisma_graph.nodes import fixing
 from prisma_graph.nodes.evidence import _err
 from prisma_graph.nodes.plan import LESSONS
 from prisma_graph.nodes.prune import MARKER, MARKER_LINES
+from prisma_graph.nodes.verify import dockerfile_steps
 from prisma_graph.state import ReviewComment, RunState
 
 REVIEW_FOCUS = """Look for, at least:
@@ -186,11 +187,15 @@ def missing_markers(old: dict, new: dict, tool_dirs) -> List[tuple]:
         run = next((i for i in range(write, -1, -1) if lines[i].startswith("RUN ")), write)
         out += [("Dockerfile", run + 1, f'new override "{k}" for {tool_dir}') for k in added
                 if not _marked(lines, run, k)]
-    old_runs = [l.strip() for l in df_old.splitlines() if l.startswith("RUN ")]
-    for i, l in enumerate(lines):
-        if not l.startswith("RUN ") or l.strip() in old_runs:
+    # whole instructions, not first lines: many RUNs share a first line (`RUN eval "$(... rbenv init -)" && \`)
+    old_runs = {t for _, t in dockerfile_steps(df_old) if t.startswith("RUN ")}
+    old_unpinned = {_unpinned(t) for t in old_runs}
+    for start, text in dockerfile_steps(df_new):
+        # an exact pin version change on an existing step (an os-pin-bump) is not a new step
+        if not text.startswith("RUN ") or text in old_runs or _unpinned(text) in old_unpinned:
             continue
-        step, j = l, i
+        i = start - 1
+        step, j = lines[i], i
         while step.rstrip().endswith("\\") and j + 1 < len(lines):
             j += 1
             step += "\n" + lines[j]
@@ -211,6 +216,11 @@ def missing_markers(old: dict, new: dict, tool_dirs) -> List[tuple]:
             if not _marked(src, at, name):
                 out.append((svc, at + 1, f"new pip_constraints pin {name}"))
     return out
+
+
+def _unpinned(instruction: str) -> str:
+    """The instruction with every exact apt pin's version blanked (`pkg=1.2-3` -> `pkg=`)."""
+    return re.sub(r"(?<=[\w.+-])=\d[^\s;&|\\'\"]*", "=", instruction)
 
 
 def _req_name(line: str) -> Optional[str]:

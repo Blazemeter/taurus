@@ -165,6 +165,10 @@ class Classification(BaseModel):
     # OS rows the gate found installed with an exact apt pin: {binary: the Dockerfile step that pins it}.
     # The fix is raising that pin (Recipe.OS_PIN_BUMP), never an --only-upgrade entry.
     pins: Dict[str, str] = Field(default_factory=dict)
+    # OS rows: the master build log's Dockerfile steps that installed the row's binaries (empty when a
+    # binary comes from ubuntu:24.04 or the step is unknown). settle_rebuild uses them to tell whether
+    # the branch build could have reused a cached layer for the row.
+    install_steps: List[str] = Field(default_factory=list)
     # npm tool rows: every package in the tool's resolved tree that requires this package (the
     # scan's Path does not name them all); an override's removal marker names each of them
     pinners: List[Pinner] = Field(default_factory=list)

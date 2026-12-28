@@ -758,6 +758,27 @@ def test_a_met_removal_condition_is_a_lesson_and_a_notes_only_pr_when_nothing_wa
     assert "### npm@11 upgrade" in git(repo, "show", f"origin/{state.delivery_branch}:{deliver.LESSONS_REL}")
 
 
+def test_a_met_removal_condition_already_in_the_lessons_is_not_given_again(tmp_path, monkeypatch):
+    """prune_check is report-only, so a met marker stays met every run: once lessons_learned.md records
+    its condition (and its package, when the marker names one) no notes-only PR is opened for it again."""
+    from prisma_graph.state import PruneCheck
+    lessons = tmp_path / "lessons_learned.md"
+    lessons.write_text("## OS packages\n\n### npm@11 upgrade\nThe condition \"Node 22's npm bundles\n"
+                       "`glob` >= 10.5.0\" is met: remove the upgrade.\n")
+    monkeypatch.setattr(deliver, "LESSONS", lessons)
+    llm = FakeLLM({})
+    out = deliver.write_lesson(RunState(counts=counts(r=0), prune_checks=[met_check()]), deps_for(llm=llm))
+    assert llm.calls == [] and "lesson" not in out
+    assert "already in lessons_learned.md, not given again: line 64" in out["log"][0]
+    assert decide(RunState(counts=counts(r=0), prune_checks=[met_check()]).model_copy(update=out))["delivery"] is None
+    # a quoted package must be recorded too, and every marker of a block
+    text = lessons.read_text()
+    assert deliver.recorded(' remove "glob" when Node 22\'s npm bundles glob >= 10.5.0', text + " glob")
+    assert not deliver.recorded(' remove "semver" when Node 22\'s npm bundles glob >= 10.5.0', text)
+    assert not deliver.recorded(met_check().marker + " / remove x when y holds.", text)
+    assert not deliver.recorded(" remove when something else happens", text)
+
+
 def test_a_misclassification_found_at_the_pre_pr_recheck_reaches_the_lesson_step():
     llm = FakeLLM({"write_lesson": lesson_answer(summary="the feed's esm pocket hides a security fix")})
     wrong = ["libfoo 1.0-1 (CVE-8): first pass: not actionable (category none); re-check: fixable - released in "

@@ -406,6 +406,28 @@ def test_temporary_fixes_the_appliers_wrote_carry_their_markers(tmp_path):
     assert [w for _, _, w in review.missing_markers(dict(REPO_FILES), new, dirs)] == ["new temporary RUN step"]
 
 
+def test_a_new_run_that_shares_an_existing_runs_first_line_is_still_a_new_step():
+    """Review: many RUNs share `RUN eval "$(${RBENV_ROOT}/bin/rbenv init -)" && \\`; whole instructions
+    are compared, so a new gem-install RUN with that first line is caught."""
+    head = 'RUN eval "$(${RBENV_ROOT}/bin/rbenv init -)" && \\\n'
+    old = {"Dockerfile": REPO_FILES["Dockerfile"]}
+    assert head in old["Dockerfile"]
+    new = {"Dockerfile": old["Dockerfile"] + "\n" + head + "    gem install erb -v 4.0.5 --no-document\n"}
+    found = review.missing_markers(old, new, {})
+    assert [w for _, _, w in found] == ["new temporary RUN step"]
+    assert found[0][1] == len(old["Dockerfile"].splitlines()) + 2       # the new RUN's own line
+
+
+def test_an_exact_pin_version_change_on_an_existing_step_is_not_a_new_temporary_step():
+    pins = "FROM x\nRUN apt-get install -y libssl3t64=1:3.0.13-0ubuntu3.4 && \\\n    true\n"
+    bumped = pins.replace("ubuntu3.4", "ubuntu3.6")
+    assert review.missing_markers({"Dockerfile": pins}, {"Dockerfile": bumped}, {}) == []
+    # a new pinned package on that step is not a version change: it still needs a marker
+    added = pins.replace("ubuntu3.4 &&", "ubuntu3.4 libfoo1=1.0 &&")
+    assert [w for _, _, w in review.missing_markers({"Dockerfile": pins}, {"Dockerfile": added}, {})] == \
+        ["new temporary RUN step"]
+
+
 # ---------------------------------------------------------------- appeasement in an accepted change
 
 ROSLYN_SED = "[ -f \"$f\" ] && sed -i 's/17\\.10\\.41/17.14.28/g' \"$f\" || true; \\"

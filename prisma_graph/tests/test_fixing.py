@@ -1,5 +1,6 @@
 """Phase 4b/4c: branch + worktree, appliers, the edit agent, the diff guard, unit tests,
 coverage gate, local commit. Real git against temp repos; docker / tests / the model scripted."""
+import re
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -319,6 +320,36 @@ def test_full_run_plans_applies_tests_and_commits_locally(repo):
 
 # ---------------------------------------------------------------- added after the phase-4 review
 
+def test_an_earlier_os_entry_does_not_make_a_plan_whose_binaries_master_already_lists_applied(repo):
+    """Review: two --only-upgrade plans for one source (same edit_target): the second's binary was already
+    on master's list, so the first fix did not add it - it fails as before, not "the same edit" (its old
+    version stays installed and would fail check 1 for the whole gate)."""
+    deps = deps_for(repo, Shell({"docker run": lambda cmd, cwd: (0, "")}))
+
+    def os_row(cve, ver, binaries):
+        r = Finding(cve_id=cve, severity="high", package="foo", version=ver, fix_status="fixed in 1.0-9",
+                    path="/var/lib/dpkg/status")
+        return r.model_copy(update={"classification": classify(r).model_copy(update={"binaries": binaries})})
+
+    def run(second_binaries):
+        state = prepared(repo, deps,
+                         plan(Recipe.OS_ONLY_UPGRADE, "foo", "1.0-9", "/var/lib/dpkg/status", FixType.OS_PACKAGE,
+                              "1.0-1", ["CVE-A"]),
+                         plan(Recipe.OS_ONLY_UPGRADE, "foo", "1.0-8", "/var/lib/dpkg/status", FixType.OS_PACKAGE,
+                              "1.0-2", ["CVE-B"]),
+                         findings=[os_row("CVE-A", "1.0-1", ["libfoo1"]), os_row("CVE-B", "1.0-2", second_binaries)])
+        out = fixing.apply_fixes(state, deps)
+        subprocess.run(["git", "worktree", "remove", "--force", state.worktree], cwd=repo)
+        subprocess.run(["git", "branch", "-D", state.fix_branch], cwd=repo, capture_output=True)
+        return out["applied"]
+    first, second = run(["libgcrypt20"])                       # on master's list before this run
+    assert (first.outcome, second.outcome) == ("applied", "failed")
+    assert "libgcrypt20 already in the --only-upgrade list" in second.detail
+    first, second = run(["libfoo1"])                           # the first fix added it: the same edit
+    assert (first.outcome, second.outcome) == ("applied", "applied")
+    assert second.detail.startswith("the same edit as an earlier fix of this run")
+
+
 def test_a_failed_fix_on_a_file_an_earlier_fix_changed_is_fully_restored(repo):
     """Review finding 1: os-only-upgrade lands, then a Ruby agent edits the Dockerfile and blocks."""
     llm = FakeLLM({"edit_fix": [call("replace_in_file", path="Dockerfile", old="ARG RUBY_VERSION=3.4.13",
@@ -397,6 +428,33 @@ def test_the_agent_may_record_the_cve_in_a_dockerfile_comment_but_not_change_oth
         subprocess.run(["git", "worktree", "prune"], cwd=repo)
         failed = run(bad)
         assert failed.outcome == "failed" and "outside the recipe" in failed.detail
+
+
+def test_the_recipe_patterns_admit_the_marker_format_the_aspnet_message_and_the_ruby_floor():
+    """Review of 2309c18a: the code appliers' marker (`# remove "<pkg>" when` + `#   ` continuations), the
+    SDK RUN's ASP.NET error line that lists CVE ids, and `ruby_min = "..."; \\` for a Ruby bump."""
+    dotnet = re.compile(fixing.CHANGE_PATTERNS[Recipe.DOTNET_SDK_BUMP])
+    ruby = re.compile(fixing.CHANGE_PATTERNS[Recipe.RUBY_VERSION_BUMP])
+    aspnet = ('        { echo "ERROR: ASP.NET Core runtime ${ASPNET} < ${DOTNET_ASPNET_MIN} (CVE-2026-69304 / '
+              'CVE-2026-111497 not fixed)" >&2; exit 1; } && \\')
+    assert dotnet.search(aspnet) and not dotnet.search(aspnet.replace("exit 1", "true"))
+    assert ruby.search('        ruby_min = "3.4.14"; \\') and not dotnet.search('        ruby_min = "3.4.14"; \\')
+    for p in (dotnet, ruby):
+        assert p.search('# remove "json" when a Ruby bundles json >= 2.19.9') and p.search("# remove when x")
+        assert not p.search("#   json   (removed)")             # a continuation only under a marker head
+    text = '# remove "json" when a Ruby in ruby-build bundles\n#   json >= 2.19.9 (CVE-1)\n#   other: note\n'
+    assert fixing._marker_continuations(text) == {"#   json >= 2.19.9 (CVE-1)", "#   other: note"}
+    assert fixing._marker_continuations("# Patch gems\n#   json   2.9.1 -> 2.19.9: CVE-1\n") == set()
+
+
+def test_a_ruby_bump_may_write_a_package_marker_with_continuation_lines(repo):
+    marker = ('# remove "json" when a Ruby available in ruby-build bundles json >= 2.19.9\n'
+              "#   (the gem install below is then redundant)\n")
+    deps = deps_for(repo, llm=ruby_bump_with([call("replace_in_file", path="Dockerfile", old="# Set up Ruby alternatives",
+                                                   new=marker + "# Set up Ruby alternatives")]))
+    state = prepared(repo, deps, plan(Recipe.RUBY_VERSION_BUMP, "json", "3.4.14", fix_type=FixType.RUBY_GEM))
+    [a] = fixing.apply_fixes(state, deps)["applied"]
+    assert a.outcome == "applied", a.detail
 
 
 def test_a_tool_argument_error_goes_back_to_the_model(tmp_path):

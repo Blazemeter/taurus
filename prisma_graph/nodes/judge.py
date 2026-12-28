@@ -161,6 +161,9 @@ def _check(j: Optional[Judgment], rows: List[Finding], titles: Dict[str, str]) -
         if any(_in_window(x) for x in promoted):
             return None, ("rebuild-clearable on a fix published inside the master build window, which is never R "
                           "(not even with a lesson): the code's verdict stands")
+        if any(x.pins for x in promoted):
+            return None, ("rebuild-clearable on a package installed with an exact apt pin, which a rebuild never "
+                          "clears (not even with a lesson): the code's verdict stands")
         if c.label is None and not j.lesson:
             return None, ("rebuild-clearable where the evidence shows a rebuild does not fix it, without a lesson: "
                           "the code's verdict stands")

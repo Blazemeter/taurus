@@ -315,7 +315,8 @@ def os_pin_bump(worktree: Path, binaries: List[str], target: str) -> Tuple[List[
     lines = (worktree / rel).read_text().splitlines(keepends=True)
     raised = []
     for b in binaries:
-        pat = re.compile(rf"(?<![\w.+:-]){re.escape(b)}=([^\s;&|\\]+)")
+        # a quote ends the version (a quoted pin keeps its closing quote)
+        pat = re.compile(rf"(?<![\w.+:-]){re.escape(b)}=([^\s;&|\\'\"]+)")
         hits = [(i, m) for i, l in enumerate(lines) if not l.lstrip().startswith("#") for m in pat.finditer(l)]
         if len(hits) != 1:
             raise ApplyError(f"Dockerfile: expected exactly one exact pin {b}=<version>, found {len(hits)}")
@@ -323,6 +324,8 @@ def os_pin_bump(worktree: Path, binaries: List[str], target: str) -> Tuple[List[
         old = m.group(1)
         if any(ch in old for ch in "*?["):
             raise ApplyError(f"Dockerfile: {b}={old} is a glob pin; refusing to rewrite it")
+        if "$" in old:
+            raise ApplyError(f"Dockerfile: {b}={old} pins a variable, not a version; refusing to rewrite it")
         if dpkg.compare(target, old) <= 0:
             continue
         lines[i] = lines[i][:m.start(1)] + target + lines[i][m.end(1):]

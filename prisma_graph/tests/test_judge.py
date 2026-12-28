@@ -215,6 +215,16 @@ def test_overruling_a_needs_fix_verdict_with_rebuild_clearable_needs_a_lesson(mo
     assert out["findings"][0].classification.label is Label.REBUILD_CLEARABLE
 
 
+def test_an_exactly_pinned_os_row_is_never_rebuild_clearable_even_with_a_lesson(monkeypatch):
+    """An exact apt pin installs the same version on every rebuild: a lesson cannot make it R."""
+    rows = [row(label=None, verdict="needs-fix")]
+    rows[0].classification.pins = {"tar": "RUN apt-get install -y tar=1.0"}
+    out, _ = run(rows, answer(("g1", "rebuild-clearable", "the lesson", "`tar` is not cleared by a rebuild")),
+                 monkeypatch)
+    assert out["findings"][0].classification.label is None
+    assert "exact apt pin" in " ".join(out["log"])
+
+
 def test_nodejs_rebuild_verdicts_reach_the_model(monkeypatch):
     rows = [row(pkg="nodejs", kind=Pending.NODEJS_UPSTREAM)]
     out, llm = run(rows, answer(("g1", "inconclusive", "NodeSource lags the upstream release", None)), monkeypatch)

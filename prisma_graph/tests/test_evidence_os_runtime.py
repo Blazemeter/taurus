@@ -344,6 +344,8 @@ def test_os_gate_rebuild_clearable_rows_record_their_binaries():
     f = os_r_gate(RunState(findings=[gate_row()], master_build=LIBHEIF_BUILD),
                   make_deps(http=http, run=DockerRun()))["findings"][0]
     assert ev(f).verdict == "rebuild-clearable" and f.classification.binaries == ["libheif1"]
+    # and the master build log's step that installed them (settle_rebuild: could a cached layer hold it?)
+    assert len(f.classification.install_steps) == 1 and f.classification.install_steps[0].startswith("RUN ")
 
 
 # ---------------------------------------------------------------- Node.js (NodeSource)

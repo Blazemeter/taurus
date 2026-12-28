@@ -92,6 +92,14 @@ def test_os_pin_bump_refuses_a_missing_or_glob_pin(tmp_path):
         os_pin_bump(tmp_path, ["libbar"], "1.3")
 
 
+def test_os_pin_bump_keeps_a_quoted_pins_closing_quote_and_refuses_a_variable_pin(tmp_path):
+    (tmp_path / "Dockerfile").write_text('RUN apt-get install -y "libfoo1=1.2-1" libbar=${BAR_VERSION}\n')
+    os_pin_bump(tmp_path, ["libfoo1"], "1.2-3")
+    assert '"libfoo1=1.2-3" libbar' in (tmp_path / "Dockerfile").read_text()
+    with pytest.raises(ApplyError, match="pins a variable"):
+        os_pin_bump(tmp_path, ["libbar"], "1.3")
+
+
 def test_a_new_pip_constraint_gets_a_marker_a_raised_one_keeps_its_comments(tmp_path):
     (tmp_path / "bzt/modules").mkdir(parents=True)
     svc = tmp_path / "bzt/modules/services.py"

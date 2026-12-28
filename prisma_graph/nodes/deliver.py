@@ -88,7 +88,8 @@ wrong re-check condition in the next run.
 A reviewer's hint is a suggestion to weigh, not a fact.
 A temporary fix whose removal condition is met: a "lesson" only when an entry of this file states
 that fix or its condition (correct it in place: what the fix was for, that the condition is met,
-so it can be removed) or when the next run would otherwise keep or repeat the workaround; "none"
+so it can be removed; quote the marker's condition word for word and name its package, so the next
+run sees it is recorded) or when the next run would otherwise keep or repeat the workaround; "none"
 when the file already says so or has nothing that steers it (the marker and the live check
 already carry it).
 A row the re-check found misclassified: a "lesson" only when the cause is a trap the next run
@@ -108,14 +109,41 @@ def _failed_fix(state: RunState) -> bool:
     return bool(state.unit_test_reject or (state.gate and state.gate.outcome == "failed"))
 
 
+def _flat(text: str) -> str:
+    return " ".join(text.replace("`", "").lower().split())
+
+
+def recorded(marker: str, lessons: str) -> bool:
+    """Does lessons_learned.md already record this met removal marker: every condition of it
+    (the text after "when" / "once") appears in the file, and so does the package when the marker
+    names one (`remove "<pkg>" when ...`)? prune_check is report-only, so a met marker stays met
+    every run: once recorded it is not given to the lesson step again (no notes-only PR every run)."""
+    text = _flat(lessons)
+    # several markers of one comment block are joined with " / " (prune.find_markers)
+    for part in re.split(r" / (?=(?:\w+:\s*)?remove\b)", marker, flags=re.IGNORECASE):
+        m = re.search(r'\bremove\b(?:\s+"([^"]+)")?.*?\b(?:when|once)\b\s+(.*)', part, re.IGNORECASE)
+        cond = _flat(m.group(2)).rstrip(".:;") if m else ""
+        if not cond or cond not in text or (m.group(1) and _flat(m.group(1)) not in text):
+            return False
+    return True
+
+
 def write_lesson(state: RunState, deps: Deps) -> dict:
     failed = _failed_fix(state)
     met = [p for p in state.prune_checks if p.verdict == "met"]
+    try:
+        lessons = LESSONS.read_text()
+    except OSError:
+        lessons = ""
+    known = [p for p in met if recorded(p.marker, lessons)]
+    met = [p for p in met if p not in known]
+    skipped = ([f"write_lesson: met removal condition already in lessons_learned.md, not given again: line {p.line}"
+                for p in known])
     if not (failed or state.disproved or state.lesson_conflicts or state.review_lesson or met
             or state.recheck_misclassified):
-        return {"log": ["write_lesson: no failed fix, no disproved conclusion, no contradicted lesson, "
-                        "no reviewer hint, no met removal condition, no re-check misclassification: "
-                        "nothing to learn from"]}
+        return {"log": skipped + ["write_lesson: no failed fix, no disproved conclusion, no contradicted lesson, "
+                                  "no reviewer hint, no new met removal condition, no re-check misclassification: "
+                                  "nothing to learn from"]}
     facts = {
         "applied": [a.model_dump(include={"recipe", "package", "target_version", "cves", "detail"}) for a in state.applied
                     if a.outcome == "applied"],

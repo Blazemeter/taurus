@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -79,9 +80,12 @@ def apply_fixes(state: RunState, deps: Deps) -> dict:
         except appliers.AlreadySet as exc:
             _restore(deps, wt, snapshot, before)
             earlier = done.get(target)
-            if earlier is None:     # the value was on master before this run
-                applied.append(AppliedFix(**fix, outcome="failed", detail=_err(exc)))
-                log.append(f"apply_fixes: {package} NOT applied - {_err(exc)}")
+            # on master before this run, or an earlier fix with the same edit_target that did not add this
+            # plan's binaries / key / value: not applied (its old version stays)
+            refusal = exc if earlier is None else _set_on_master(plan, state, deps, wt)
+            if refusal:
+                applied.append(AppliedFix(**fix, outcome="failed", detail=_err(refusal)))
+                log.append(f"apply_fixes: {package} NOT applied - {_err(refusal)}")
                 continue
             # an earlier fix of this run already made this edit: the same edit, so applied
             detail = f"the same edit as an earlier fix of this run ({earlier.detail})"
@@ -120,7 +124,27 @@ def _restore(deps: Deps, wt: Path, snapshot: dict, before: set) -> None:
             (wt / rel).unlink()
 
 
-def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple[List[str], str, List[str]]:
+def _set_on_master(plan: PlannedFix, state: RunState, deps: Deps, wt: Path):
+    """The applier's refusal (AlreadySet) when this plan is applied to master's files (the worktree's
+    HEAD), or False when it would edit them: then an earlier fix of this run made this plan's edit.
+    Unknown (the probe failed some other way) counts as on master: never a false applied."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        for rel in {appliers.FILE_FOR[plan.recipe], "Dockerfile"}:
+            (base / rel).parent.mkdir(parents=True, exist_ok=True)
+            (base / rel).write_text(gitops.git(deps.run, wt, "show", f"HEAD:{rel}", check=False))
+        try:
+            _apply_one(plan, state, deps, base, probe=True)
+        except appliers.AlreadySet as exc:
+            return exc
+        except Exception as exc:  # noqa: BLE001
+            return appliers.AlreadySet(f"could not tell whether master already has this edit ({_err(exc)})")
+    return False
+
+
+def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path,
+               probe: bool = False) -> Tuple[List[str], str, List[str]]:
+    """`probe`: only the edit, no follow-up checks (a dry application to master's files)."""
     r = plan.recipe
     if r in (Recipe.REQUIREMENTS_PIN, Recipe.SETUPTOOLS_PIN):
         package = "setuptools" if r is Recipe.SETUPTOOLS_PIN else plan.package
@@ -162,6 +186,8 @@ def _apply_one(plan: PlannedFix, state: RunState, deps: Deps, wt: Path) -> Tuple
         # the comment records the evidence's fixed version, not the model's answer
         fixed = next((v for f in rows for v in f.classification.fixed_versions if "esm" not in v), plan.target_version)
         files, detail, names = appliers.os_only_upgrade(wt, binaries, plan.package, plan.cves, fixed)
+        if probe:
+            return files, detail, []
         try:
             dead = appliers.dead_names(deps.run, names)
         except appliers.ApplyError as exc:
@@ -206,14 +232,20 @@ def _no_binaries(plan: PlannedFix, rows, what: str) -> str:
 # lines a recipe may change (added or removed); anything else in the diff fails the fix
 # (whole-line shapes, not keywords: a keyword such as `rbenv` or `deps.json` would also admit an
 # `rm` of a default gemspec or a new .deps.json sed; gitops.appeasement refuses those on any path)
-MARKER = r"^\s*# remove when"
+# `# remove when ...`, or the code appliers' / review_fix's `# remove "<pkg>" when ...`; its `#   ` continuation
+# lines are admitted only under such a head (_marker_continuations), never any `#   ` comment
+MARKER = r'^\s*# remove (?:"[^"]+" )?when\b'
+MARKER_CONT = re.compile(r"^\s*#   \S")
 AND = r"(\s*&&\s*\\)?\s*$"
+# the SDK RUN's runtime assertion message lists the CVE ids the ASP.NET floor closes
+ASPNET_ERROR = (r'^\s*\{ echo "ERROR: ASP\.NET Core runtime \$\{ASPNET\} < \$\{DOTNET_ASPNET_MIN\} '
+                r'\((?:CVE-\d{4}-\d+|GHSA-[\w-]+)(?: / (?:CVE-\d{4}-\d+|GHSA-[\w-]+))* not fixed\)" >&2; exit 1; \}' + AND)
 CHANGE_PATTERNS = {
     Recipe.DOTNET_SDK_BUMP: r"^\s*ARG DOTNET_(SDK_VERSION|ASPNET_MIN)=\S+\s*$|^\s*DOTNET_SHA512=\"[0-9a-fA-F]+\"" + AND
-                            + "|" + MARKER,
+                            + "|" + ASPNET_ERROR + "|" + MARKER,
     Recipe.RUBY_VERSION_BUMP: r"^\s*ARG RUBY_VERSION=\S+\s*$|^\s*gem install [\w.-]+ -v \S+ --no-document" + AND
                               + r"|^\s*rbenv rehash" + AND + r"|^\s*want = \{.*\};\s*\\\s*$|Gem\.loaded_specs|^\s*&&\s*\\?\s*$|"
-                              + MARKER,
+                              + r'^\s*ruby_min = "[\d.]+";\s*\\\s*$|' + MARKER,
     Recipe.RUBY_GEM_INSTALL: r"^\s*gem install [\w.-]+ -v \S+ --no-document" + AND + r"|^\s*rbenv rehash" + AND
                              + r"|^\s*want = \{.*\};\s*\\\s*$|Gem\.loaded_specs|^\s*&&\s*\\?\s*$|" + MARKER,
     Recipe.JARTOOL_BUMP: r"VERSION|REMOTE_PATH",
@@ -249,6 +281,19 @@ def _agent(plan: PlannedFix, deps: Deps, wt: Path, fixed: List[str] = ()) -> Tup
     return [allowed], f"edit agent ({turns} turns): {text}", []
 
 
+def _marker_continuations(text: str) -> set:
+    """The `#   ` continuation lines of every removal marker head in `text`."""
+    out, head = set(), False
+    for line in text.splitlines():
+        if re.match(MARKER, line):
+            head = True
+        elif head and MARKER_CONT.match(line):
+            out.add(line)
+        else:
+            head = False
+    return out
+
+
 def _check_agent_result(plan: PlannedFix, deps: Deps, wt: Path, allowed: str, expect: List[str]) -> None:
     """The agent never declares success: code checks the values the recipe must produce, and
     that every changed line belongs to the recipe (no unrelated deletions)."""
@@ -274,7 +319,10 @@ def _check_agent_result(plan: PlannedFix, deps: Deps, wt: Path, allowed: str, ex
         if not CVE_COMMENT.match(l[1:]):
             return False
         return l[0] == "+" or set(CVE_ID.findall(l)) <= added_ids
-    stray = [l[1:].strip()[:80] for l in diff if not pattern.search(l[1:]) and not note_ok(l) and l not in sed]
+    cont = ({"+" + l for l in _marker_continuations(text)}
+            | {"-" + l for l in _marker_continuations(gitops.git(deps.run, wt, "show", f"HEAD:{allowed}", check=False))})
+    stray = [l[1:].strip()[:80] for l in diff
+             if not pattern.search(l[1:]) and not note_ok(l) and l not in sed and l not in cont]
     if stray:
         raise appliers.ApplyError(f"edit agent changed lines outside the recipe: {stray[:3]}")
 

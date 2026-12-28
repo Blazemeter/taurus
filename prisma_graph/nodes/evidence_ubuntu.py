@@ -180,7 +180,10 @@ class _OsGate:
             return resolve(f, kind, "inconclusive", f"no binary of {f.package} is in the build log or ubuntu:24.04",
                            **missing)
 
-        found = dict(binaries=sorted(in_image))    # recorded on R too: a judge's needs-fix needs them
+        # the steps that installed the row (settle_rebuild: could a cached branch layer hold it?); none
+        # when a binary comes from ubuntu:24.04, whose layer a branch build always may reuse
+        steps = dict(install_steps=sorted({step for _, step, _ in logged.values()}) if not base else [])
+        found = dict(binaries=sorted(in_image), **steps)    # recorded on R too: a judge's needs-fix needs them
         pins = {b: step for b, (_, step, _) in logged.items() if pinned_in(step, b)}
         if pins:
             # SKILL.md step 1: the fixed version must exist in a noble pocket before the pin moves to it
@@ -236,7 +239,7 @@ class _OsGate:
         w = when(published, self.build)
         if w == "window":
             return resolve(f, kind, "inconclusive", window_detail(f"{probe} {fixed}", published, self.build), src,
-                           **window)
+                           **window, **steps)
         if w == "after":
             details.insert(0, f"{probe} {fixed} was published {published.isoformat()}, after the image was pushed; "
                               f"{probe} is installed unpinned (step: {logged[probe][1][:80]})")
@@ -246,7 +249,7 @@ class _OsGate:
         return resolve(f, kind, "inconclusive",
                        f"{probe} {fixed} was published {published.isoformat()}, before the build started, and the "
                        f"package is covered (logged {logged_version}, fixed {fixed}, scanned {f.version}): something "
-                       f"other than staleness holds it back - investigate, add no entry", src, **inconclusive)
+                       f"other than staleness holds it back - investigate, add no entry", src, **inconclusive, **steps)
 
     def _base_versions(self, binaries: List[str]) -> Dict[str, str]:
         key = " ".join(binaries)
