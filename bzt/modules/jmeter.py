@@ -459,7 +459,7 @@ class JMeterExecutor(ScenarioExecutor):
         while not self.__port_is_free(JMeterExecutor.UDP_PORT_NUMBER):
             self.log.debug("Port %d is busy, trying next one", JMeterExecutor.UDP_PORT_NUMBER)
             if JMeterExecutor.UDP_PORT_NUMBER == 65535:
-                TaurusInternalException("JMeter: no free ports for management interface")
+                raise TaurusInternalException("JMeter: no free ports for management interface")
             else:
                 JMeterExecutor.UDP_PORT_NUMBER += 1
 

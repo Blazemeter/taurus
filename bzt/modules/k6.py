@@ -85,7 +85,8 @@ class K6Executor(ScenarioExecutor):
     def check(self):
         retcode = self.process.poll()
         if retcode is not None:
-            ToolError(f"K6 tool exited with non-zero code: {retcode}")
+            if retcode != 0:
+                raise ToolError(f"K6 tool exited with non-zero code: {retcode}")
             return True
         return False
 
