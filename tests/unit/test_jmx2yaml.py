@@ -3,8 +3,10 @@ import os
 import sys
 import yaml
 
+from lxml import etree
+
 from bzt.engine import EXEC
-from bzt.jmx2yaml import JMX2YAML
+from bzt.jmx2yaml import JMX2YAML, JMXasDict
 from bzt.utils import get_full_path, FileReader, temp_file
 
 from tests.unit import BZTestCase, RESOURCES_DIR
@@ -291,6 +293,17 @@ class TestConverter(BZTestCase):
             "validate-xml": True,
             "use-tolerant-parser": True,
         })
+
+    def test_boundary_match_number_round_trip(self):
+        converter = JMXasDict(self.obj.log)
+        for match_no in (-1, 0, 2):
+            with self.subTest(match_no=match_no):
+                root = etree.Element('hashTree')
+                sampler = etree.SubElement(root, 'HTTPSamplerProxy')
+                tree = etree.SubElement(root, 'hashTree')
+                tree.append(converter._get_boundary_extractor('value', 'body', '[', ']', match_no))
+                result = converter._get_boundary_extractors(sampler)
+                self.assertEqual(match_no, result['value']['match-no'])
 
     def test_extractors(self):
         self.configure(RESOURCES_DIR + "yaml/converter/extractors.jmx")
