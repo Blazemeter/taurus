@@ -1,0 +1,14 @@
+# Runtime dependencies of prisma_graph. Pinned for reproducible runs; bump deliberately.
+# One LangChain provider package is needed per provider used in config.yaml.
+# langchain-anthropic is pinned because the default model is "anthropic:"; to use
+# another provider add its package (langchain-openai for "openai:" and any
+# OpenAI-compatible endpoint such as vLLM, Ollama or OpenRouter).
+langgraph==1.2.25
+langchain==1.5.2
+langchain-core==1.9.2
+langchain-anthropic==1.9.0
+langchain-openai==1.8.8      # "openai:" models and any OpenAI-compatible endpoint (Ollama, vLLM, OpenRouter)
+pydantic==2.14.4
+PyYAML==6.0.4
+requests==2.34.2
+langgraph-checkpoint-sqlite==3.1.3

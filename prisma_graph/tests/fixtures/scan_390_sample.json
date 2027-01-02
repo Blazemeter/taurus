@@ -1,0 +1,113 @@
+{
+ "results": [
+  {
+   "entityInfo": {
+    "id": "sha256:11e59a1ce43938faba965f6f8837a965e8fb099fbe3aed919ea951ac61a35aea",
+    "vulnerabilities": [
+     {
+      "id": 47,
+      "severity": "critical",
+      "cvss": 10,
+      "status": "fixed in 2.0.0",
+      "cve": "CVE-2025-66516",
+      "packageName": "org.apache.tika_tika-parsers",
+      "packageVersion": "1.28.3",
+      "packageType": "jar"
+     },
+     {
+      "id": 46,
+      "severity": "high",
+      "cvss": 8.8,
+      "status": "fixed in 1.24.2-1ubuntu4+esm1",
+      "cve": "CVE-2025-3887",
+      "packageName": "gst-plugins-bad1.0",
+      "packageVersion": "1.24.2-1ubuntu4",
+      "packageType": "package"
+     },
+     {
+      "id": 49,
+      "severity": "high",
+      "cvss": 7.8,
+      "status": "fixed in 10.5.0",
+      "cve": "CVE-2026-73231",
+      "packageName": "@faker-js/faker",
+      "packageVersion": "5.5.3",
+      "packageType": "nodejs"
+     },
+     {
+      "id": 416,
+      "severity": "medium",
+      "cvss": 5.3,
+      "status": "fixed in 1.47.0",
+      "cve": "CVE-2026-128085",
+      "packageName": "go.opentelemetry.io/otel/trace",
+      "packageVersion": "v1.46.0",
+      "packageType": "go"
+     },
+     {
+      "id": 410,
+      "severity": "medium",
+      "cvss": 5.3,
+      "status": "fixed in 4.0.7",
+      "cve": "CVE-2026-103022",
+      "packageName": "urwid",
+      "packageVersion": "3.0.5",
+      "packageType": "python"
+     }
+    ],
+    "packages": [
+     {
+      "pkgsType": "package",
+      "pkgs": [
+       {
+        "name": "gst-plugins-bad1.0",
+        "version": "1.24.2-1ubuntu4",
+        "path": "/var/lib/dpkg/status"
+       }
+      ]
+     },
+     {
+      "pkgsType": "jar",
+      "pkgs": [
+       {
+        "name": "org.apache.tika_tika-parsers",
+        "version": "1.28.3",
+        "path": "/root/.bzt/jmeter-taurus/5.5/lib/tika-parsers-1.28.3.jar"
+       }
+      ]
+     },
+     {
+      "pkgsType": "nodejs",
+      "pkgs": [
+       {
+        "name": "@faker-js/faker",
+        "version": "5.5.3",
+        "path": "/root/.bzt/newman/node_modules/@faker-js/faker"
+       }
+      ]
+     },
+     {
+      "pkgsType": "python",
+      "pkgs": [
+       {
+        "name": "urwid",
+        "version": "3.0.5",
+        "path": "/usr/local/lib/python3.12/dist-packages/urwid-3.0.5.dist-info"
+       }
+      ]
+     },
+     {
+      "pkgsType": "go",
+      "pkgs": [
+       {
+        "name": "go.opentelemetry.io/otel/trace",
+        "version": "v1.46.0",
+        "path": "/usr/bin/k6"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}
