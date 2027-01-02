@@ -273,7 +273,7 @@ class LoadSamplesReader(ResultsReader):
         rcd = self.STATUS_TO_CODE.get(item["status"], "UNKNOWN")
         error = item["error_msg"] if item["status"] in TestReportReader.FAILING_TESTS_STATUSES else None
         trname = item.get("workerID", "")
-        byte_count = None
+        byte_count = int(item["bytes"]) if item.get("bytes") is not None else None
         return tstmp, label, concur, rtm, cnn, ltc, rcd, error, trname, byte_count
 
     def _read(self, last_pass=False):

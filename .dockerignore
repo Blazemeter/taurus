@@ -7,3 +7,4 @@ site
 .claude/
 .specify/
 specs/
+prisma_graph/

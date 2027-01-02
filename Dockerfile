@@ -3,10 +3,11 @@
 # A global ARG must be RE-DECLARED (bare, no default) in each stage that consumes it; a parent
 # stage's default does NOT propagate, and an undeclared ${DOTNET_SDK_VERSION} expands to the empty
 # string, which would silently turn every patch step below into a no-op. Verified both behaviours.
-ARG DOTNET_SDK_VERSION=8.0.426
+ARG DOTNET_SDK_VERSION=8.0.428
 # Minimum ASP.NET Core runtime the SDK above must bundle, asserted at build time (CVE-2026-69304;
-# 8.0.32 also ships System.Security.Cryptography.Pkcs 8.0.2 for CVE-2026-84008/70162).
-ARG DOTNET_ASPNET_MIN=8.0.32
+# 8.0.32 also ships System.Security.Cryptography.Pkcs 8.0.2 for CVE-2026-84008/70162; 8.0.33 fixes
+# CVE-2026-111497, the Brotli decoder out-of-bounds write in the runtime's bundled Brotli).
+ARG DOTNET_ASPNET_MIN=8.0.34
 
 FROM ubuntu:24.04 AS base
 
@@ -61,8 +62,11 @@ RUN apt-get update && \
 # Add NodeSource repository
 RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION}.x | bash -
 # Install Node.js
-# TODO: remove upgrade of npm to npm@11 when version in /usr/lib/node_modules/npm/node_modules/glob/package.json of npm included in nodejs
-# is >= 10.5.0 (or >= 11.1.0)
+# npm@11 replaces the npm that Node.js ships (10.x on NODE_VERSION 22), which bundles older undici,
+# brace-expansion and ip-address with known CVEs that the latest npm 11.x has fixed; it also picks up
+# the newest 11.x on every build.
+# TODO: remove the npm@11 upgrade when the npm shipped by the newest Node.js release of the NODE_VERSION
+# major bundles undici, brace-expansion and ip-address no older than the latest npm 11.x does.
 RUN apt-get update && \
     apt-get install -y nodejs && \
     npm i -g npm@11 && \
@@ -159,10 +163,12 @@ RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python${PYTH
 #   libp11-kit0 (p11-kit):  CVE-2026-18938, CVE-2026-13757 (-> 0.25.3-4ubuntu2.2)
 #   libattr1 (attr):        CVE-2026-54371 (-> 1:2.5.2-1ubuntu0.1)
 #   coreutils:              CVE-2025-5278 (-> 9.4-3ubuntu6.3)
-# libp11-kit0, libattr1 and coreutils (and also libgcrypt20 / the ncurses libs) ship in the
-# ubuntu:24.04 base image at exactly the flagged versions and are not reinstalled by any earlier
-# apt-get install, so a plain rebuild never picks up their fixes -- only an explicit --only-upgrade
-# does. That is the case an entry here is REQUIRED for.
+#   libzstd1 (libzstd):     CVE-2026-124851 (-> 1.5.5+dfsg2-2ubuntu0.1)
+#   login, passwd (shadow): CVE-2026-150246 (-> 1:4.13+dfsg1-4ubuntu3.4)
+# libp11-kit0, libattr1, coreutils, libzstd1 and login/passwd (and also libgcrypt20 / the ncurses
+# libs) ship in the ubuntu:24.04 base image at exactly the flagged versions and are not reinstalled
+# by any earlier apt-get install, so a plain rebuild never picks up their fixes -- only an explicit
+# --only-upgrade does. That is the case an entry here is REQUIRED for.
 # Some entries below (e.g. wget, python3.12, libnss3) are instead installed unpinned by an earlier
 # apt-get install in this same stage. Those are already pocket-current in the --no-cache master
 # build (Jenkinsfile), so their entries add nothing there -- but they are NOT useless: in a
@@ -210,7 +216,10 @@ RUN apt-get update && \
         wget \
         libp11-kit0 \
         libattr1 \
-        coreutils && \
+        coreutils \
+        libzstd1 \
+        login \
+        passwd && \
     rm -rf /var/lib/apt/lists/*
 
 # ================================
@@ -219,14 +228,16 @@ RUN apt-get update && \
 FROM system-deps AS runtimes
 
 # Install .NET SDK
-# 8.0.425 (release 8.0.31) replaces 8.0.423 (release 8.0.29), whose bundled ASP.NET Core runtime
+# 8.0.428 (release 8.0.34) replaces 8.0.426 (release 8.0.32), whose bundled runtime 8.0.32 carries the
+# vulnerable Brotli decoder (CVE-2026-111497, critical out-of-bounds write; fixed in 8.0.33).
+# 8.0.425 (release 8.0.31) replaced 8.0.423 (release 8.0.29), whose bundled ASP.NET Core runtime
 # 8.0.29 is flagged by CVE-2026-69304 (medium 5.9, fixed in 8.0.31) at /usr/share/dotnet/dotnet.
 # Bumping the SDK is the real fix -- the runtime ships inside the SDK tarball and is not separately
 # upgradable by apt or by a .deps.json patch.
 ARG DOTNET_SDK_VERSION
 ARG DOTNET_ASPNET_MIN
 RUN DOTNET_URL="https://builds.dotnet.microsoft.com/dotnet/Sdk/${DOTNET_SDK_VERSION}/dotnet-sdk-${DOTNET_SDK_VERSION}-linux-x64.tar.gz" && \
-    DOTNET_SHA512="8141d01bdc53f604aed3bb661b604707a64209f8a947cd81bf95b4f518951593d77864069191f54ea5e84362a409da6b0f69074bf893b283d7e0cf93e2bf20a8" && \
+    DOTNET_SHA512="33212bb99a2bf003973d41106c7e8fe94208a12958ff601d4a476be379403c85a7dc9183a6ec64dfb44ded7102965be09f35add1758e68e9251bae7891d7b7bf" && \
     curl -fSL --output dotnet.tar.gz "${DOTNET_URL}" && \
     echo "${DOTNET_SHA512} dotnet.tar.gz" | sha512sum -c - && \
     mkdir -p /usr/share/dotnet && \
@@ -240,7 +251,7 @@ RUN DOTNET_URL="https://builds.dotnet.microsoft.com/dotnet/Sdk/${DOTNET_SDK_VERS
         { echo "ERROR: /usr/share/dotnet/sdk/${DOTNET_SDK_VERSION} missing; the .deps.json patch steps would silently no-op" >&2; exit 1; } && \
     ASPNET="$(ls /usr/share/dotnet/shared/Microsoft.AspNetCore.App | sort -V | tail -1)" && \
     [ "$(printf '%s\n%s\n' "${DOTNET_ASPNET_MIN}" "${ASPNET}" | sort -V | head -1)" = "${DOTNET_ASPNET_MIN}" ] || \
-        { echo "ERROR: ASP.NET Core runtime ${ASPNET} < ${DOTNET_ASPNET_MIN} (CVE-2026-69304 not fixed)" >&2; exit 1; } && \
+        { echo "ERROR: ASP.NET Core runtime ${ASPNET} < ${DOTNET_ASPNET_MIN} (CVE-2026-69304 / CVE-2026-111497 not fixed)" >&2; exit 1; } && \
     echo ".NET SDK CVE check OK: sdk=${DOTNET_SDK_VERSION} aspnetcore=${ASPNET}"
 
 # Install rbenv and Ruby
@@ -380,13 +391,18 @@ RUN echo '{"install-id": "Docker"}' > /etc/bzt.d/99-zinstallID.json && \
     echo '{"settings": {"artifacts-dir": "/tmp/artifacts"}}' > /etc/bzt.d/90-artifacts-dir.json
 
 # Pre-seed Newman dependency overrides (CVE fix) only when Newman 6.2.3 is current
+# remove "semver" when newman AND the postman-collection / postman-collection-transformer versions
+#   newman pins all declare semver >= 7.8.6 (CVE-2026-137201; all three pin it EXACTLY today --
+#   newman 6.2.3 -> 7.6.3, postman-collection 4.4.0 -> 7.5.4, postman-collection-transformer
+#   4.1.8 -> 7.5.4 -- so no rebuild picks the fix up and a top-level override is the only
+#   mechanism that reaches all three)
 RUN npm install newman --prefix /tmp/newman-check --silent \
  && NEWMAN_VERSION=$(node -p "require('/tmp/newman-check/node_modules/newman/package.json').version") \
  && rm -rf /tmp/newman-check \
  && if [ "$NEWMAN_VERSION" = "6.2.3" ] && [ ! -f /root/.bzt/newman/package.json ]; then \
-        echo "Applying Newman dependency overrides for CVE fix (node-forge, flatted, handlebars, lodash, uuid, underscore, qs, jose)" \
+        echo "Applying Newman dependency overrides for CVE fix (node-forge, flatted, handlebars, lodash, uuid, underscore, qs, jose, semver)" \
      && mkdir -p /root/.bzt/newman \
-     && printf '{\n  "overrides": {\n    "node-forge": "^1.4.0",\n    "flatted": "^3.4.2",\n    "handlebars": "^4.7.10",\n    "lodash": "^4.18.1",\n    "uuid": "^11.1.1",\n    "qs": "^6.16.0",\n    "jose": "^4.15.5",\n    "httpntlm": {\n      "underscore": "^1.13.8"\n    }\n  }\n}\n' > /root/.bzt/newman/package.json; \
+     && printf '{\n  "overrides": {\n    "node-forge": "^1.4.0",\n    "flatted": "^3.4.2",\n    "handlebars": "^4.7.10",\n    "lodash": "^4.18.1",\n    "uuid": "^11.1.1",\n    "qs": "^6.16.0",\n    "jose": "^4.15.5",\n    "semver": "^7.8.6",\n    "httpntlm": {\n      "underscore": "^1.13.8"\n    }\n  }\n}\n' > /root/.bzt/newman/package.json; \
     elif [ "$NEWMAN_VERSION" != "6.2.3" ]; then \
         echo "WARNING: Newman $NEWMAN_VERSION found (expected 6.2.3); skipping dependency overrides"; \
     fi
