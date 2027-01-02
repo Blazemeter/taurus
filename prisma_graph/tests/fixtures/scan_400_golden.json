@@ -1,0 +1,5899 @@
+[
+{
+"cve": "CVE-2025-66516",
+"package": "org.apache.tika_tika-parsers",
+"version": "1.28.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/tika-parsers-1.28.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-66516",
+"package": "org.apache.tika_tika-core",
+"version": "1.28.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/tika-core-1.28.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-54988",
+"package": "org.apache.tika_tika-core",
+"version": "1.28.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/tika-core-1.28.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-54988",
+"package": "org.apache.tika_tika-parsers",
+"version": "1.28.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/tika-parsers-1.28.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-84939",
+"package": "freemarker",
+"version": "2.3.31",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/freemarker-2.3.31.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-75595",
+"package": "io.netty_netty-handler",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-75595",
+"package": "io.netty_netty-handler",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-handler-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2024-25638",
+"package": "dnsjava_dnsjava",
+"version": "2.1.9",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/dnsjava-2.1.9.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-3887",
+"package": "gst-plugins-bad1.0",
+"version": "1.24.2-1ubuntu4",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-68494",
+"package": "com.fasterxml.jackson.core_jackson-core",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-core-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-68494",
+"package": "com.fasterxml.jackson.core_jackson-core",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-core-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-59901",
+"package": "io.netty_netty-codec",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-59901",
+"package": "io.netty_netty-codec",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-56745",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-47691",
+"package": "io.netty_netty-resolver-dns",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-resolver-dns-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-45674",
+"package": "io.netty_netty-resolver-dns",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-resolver-dns-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-33871",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-52999",
+"package": "com.fasterxml.jackson.core_jackson-core",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-core-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-41966",
+"package": "com.thoughtworks.xstream_xstream",
+"version": "1.4.19",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/xstream-1.4.19.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-44249",
+"package": "io.netty_netty-handler",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-44249",
+"package": "io.netty_netty-handler",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-handler-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-73231",
+"package": "@faker-js/faker",
+"version": "5.5.3",
+"path": "/root/.bzt/newman/node_modules/@faker-js/faker",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-override-newman",
+"pending": [
+"r-gate"
+]
+},
+{
+"cve": "PRISMA-2023-0067",
+"package": "com.fasterxml.jackson.core_jackson-core",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-core-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "GHSA-xpw8-rcwv-8f8p",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-91777",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-91777",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-91776",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-91776",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-89425",
+"package": "com.fasterxml.jackson.core_jackson-core",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-core-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-89425",
+"package": "com.fasterxml.jackson.core_jackson-core",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-core-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-84008",
+"package": "system.security.cryptography.pkcs",
+"version": "8.0.1",
+"path": "/usr/share/dotnet/sdk/8.0.426/DotnetTools/dotnet-format/dotnet-format.deps.json",
+"bucket": "Z",
+"category": "2",
+"label": "dotnet-no-servicing",
+"fix_type": "dotnet-sdk",
+"pending": [
+"dotnet-servicing"
+]
+},
+{
+"cve": "CVE-2026-75140",
+"package": "org.jsoup_jsoup",
+"version": "1.21.1",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jsoup-1.21.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-68497",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-66755",
+"package": "org.apache.tika_tika-core",
+"version": "1.28.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/tika-core-1.28.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-56819",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-55833",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-55831",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-50193",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-50010",
+"package": "io.netty_netty-handler",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-handler-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-50010",
+"package": "io.netty_netty-handler",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-45416",
+"package": "io.netty_netty-handler",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-handler-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-45416",
+"package": "io.netty_netty-handler",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42587",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42587",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42583",
+"package": "io.netty_netty-codec",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42583",
+"package": "io.netty_netty-codec",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42579",
+"package": "io.netty_netty-codec-dns",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-dns-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-34481",
+"package": "org.apache.logging.log4j_log4j-core",
+"version": "2.17.2",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/log4j-core-2.17.2.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-34480",
+"package": "org.apache.logging.log4j_log4j-core",
+"version": "2.17.2",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/log4j-core-2.17.2.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-34479",
+"package": "org.apache.logging.log4j_log4j-core",
+"version": "2.17.2",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/log4j-core-2.17.2.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-33870",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-55163",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-24970",
+"package": "io.netty_netty-handler",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-handler-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2024-47072",
+"package": "com.thoughtworks.xstream_xstream",
+"version": "1.4.19",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/xstream-1.4.19.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-6481",
+"package": "ch.qos.logback_logback-core",
+"version": "1.2.12",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/logback-core-1.2.12.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-6378",
+"package": "ch.qos.logback_logback-core",
+"version": "1.2.12",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/logback-core-1.2.12.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-44487",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-1370",
+"package": "net.minidev_json-smart",
+"version": "2.4.8",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/json-smart-2.4.8.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-42890",
+"package": "org.apache.xmlgraphics_batik-bridge",
+"version": "1.14",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/lets-plot-batik-2.2.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-42004",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-42003",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-40151",
+"package": "com.thoughtworks.xstream_xstream",
+"version": "1.4.19",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/xstream-1.4.19.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-34169",
+"package": "org.apache.xalan_xalan",
+"version": "2.7.2",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/xalan-2.7.2.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42584",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-140250",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140249",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140248",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140247",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140246",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140245",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140244",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140239",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140238",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140236",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140235",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "PRISMA-2021-0114",
+"package": "io.pebbletemplates_pebble",
+"version": "3.2.1",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/pebble-3.2.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-140252",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140251",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140242",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140241",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140240",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140234",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140231",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140230",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140229",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2023-6378",
+"package": "ch.qos.logback_logback-classic",
+"version": "1.2.12",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/logback-classic-1.2.12.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-44729",
+"package": "org.apache.xmlgraphics_batik-transcoder",
+"version": "1.14",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/lets-plot-batik-2.2.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-44729",
+"package": "org.apache.xmlgraphics_batik-bridge",
+"version": "1.14",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/lets-plot-batik-2.2.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-75143",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-58264",
+"package": "fluidsynth",
+"version": "2.3.4-1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-48930",
+"package": "nodejs",
+"version": "22.23.5-1nodesource1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"nodejs-upstream"
+]
+},
+{
+"cve": "CVE-2025-25467",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-25467",
+"package": "x264",
+"version": "2:0.164.3108+git31e19f9-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-35368",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-133949",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-35367",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-35366",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-5841",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-97689",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-44432",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-21441",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-66471",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-66418",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-8461",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-66039",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-66036",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-64835",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-64832",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-64830",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-42216",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-41142",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-30754",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-35365",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-49502",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-59733",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-59732",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-59728",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-58049",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-34588",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-1761",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-0719",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-39936",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-27622",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-44431",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-105925",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-14523",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-27983",
+"package": "nodejs",
+"version": "22.23.5-1nodesource1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"nodejs-upstream"
+]
+},
+{
+"cve": "CVE-2026-75146",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-49528",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-49501",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-121876",
+"package": "systemd",
+"version": "255.4-1ubuntu8.19",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-75144",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-75142",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-75141",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-70632",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-70628",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-65706",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-65705",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-65704",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-65703",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-61714",
+"package": "fluidsynth",
+"version": "2.3.4-1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-7425",
+"package": "libxslt",
+"version": "1.1.39-0exp1ubuntu0.24.04.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-12839",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-12495",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-32230",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-31582",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-50008",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2019-2128",
+"package": "vo-amrwbenc",
+"version": "0.1.3-2build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-19387",
+"package": "gst-plugins-bad1.0",
+"version": "1.24.2-1ubuntu4",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-95127",
+"package": "libass",
+"version": "1:0.17.1-2build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-88372",
+"package": "libsndfile",
+"version": "1.2.2-1ubuntu5.24.04.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-67215",
+"package": "cjson",
+"version": "1.7.17-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-64834",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-38350",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-38349",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-38348",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-38347",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-38346",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-38344",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-37555",
+"package": "libsndfile",
+"version": "1.2.2-1ubuntu5.24.04.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-30999",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-30998",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-30997",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-29036",
+"package": "cjson",
+"version": "1.7.17-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-125712",
+"package": "gst-plugins-base1.0",
+"version": "1.24.2-1ubuntu0.7",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-63757",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-52194",
+"package": "libsndfile",
+"version": "1.2.2-1ubuntu5.24.04.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-32049",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-23166",
+"package": "nodejs",
+"version": "22.23.5-1nodesource1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"nodejs-upstream"
+]
+},
+{
+"cve": "CVE-2024-31578",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-87933",
+"package": "cjson",
+"version": "1.7.17-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-61627",
+"package": "libass",
+"version": "1:0.17.1-2build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-136440",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-9951",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-6605",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-75147",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-68515",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-64833",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59982",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59981",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59189",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59186",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59184",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-19248",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-11573",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-102010",
+"package": "gcc-14",
+"version": "14.2.0-4ubuntu2~24.04.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-85063",
+"package": "csv-parse",
+"version": "4.16.3",
+"path": "/root/.bzt/newman/node_modules/csv-parse",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-override-newman",
+"pending": [
+"r-gate"
+]
+},
+{
+"cve": "CVE-2026-75596",
+"package": "io.netty_netty-handler",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-75596",
+"package": "io.netty_netty-handler",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-handler-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-59900",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-59899",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-18401",
+"package": "com.fasterxml.jackson.core_jackson-core",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-core-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-140237",
+"package": "tar",
+"version": "7.5.22",
+"path": "/usr/lib/node_modules/npm/node_modules/tar",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-118764",
+"package": "minimatch",
+"version": "10.2.5",
+"path": "/usr/lib/node_modules/npm/node_modules/minimatch",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-118764",
+"package": "minimatch",
+"version": "9.0.9",
+"path": "/root/.bzt/selenium-taurus/mocha/node_modules/minimatch",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-override-mocha",
+"pending": [
+"r-gate"
+]
+},
+{
+"cve": "CVE-2025-59731",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-58057",
+"package": "io.netty_netty-codec",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-58057",
+"package": "io.netty_netty-codec",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-45673",
+"package": "io.netty_netty-resolver-dns",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-resolver-dns-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-94281",
+"package": "libxi",
+"version": "2:1.8.1-1ubuntu0.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-93545",
+"package": "libxi",
+"version": "2:1.8.1-1ubuntu0.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-93544",
+"package": "libxi",
+"version": "2:1.8.1-1ubuntu0.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-93541",
+"package": "libxi",
+"version": "2:1.8.1-1ubuntu0.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-66337",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-66038",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-6385",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59903",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-59889",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-59889",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-59888",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-56746",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42585",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42580",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-13346",
+"package": "pip",
+"version": "24.0",
+"path": "/usr/lib/python3/dist-packages/pip-24.0.dist-info",
+"bucket": "Z",
+"category": "0",
+"label": "distro-pip",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-12706",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-125040",
+"package": "gst-plugins-base1.0",
+"version": "1.24.2-1ubuntu0.7",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-119729",
+"package": "gst-plugins-bad1.0",
+"version": "1.24.2-1ubuntu4",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-115455",
+"package": "gcc-14",
+"version": "14.2.0-4ubuntu2~24.04.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-109088",
+"package": "libxtst",
+"version": "2:1.2.3-1.1ubuntu0.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-107080",
+"package": "openjpeg2",
+"version": "2.5.0-2ubuntu0.5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-67735",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-48924",
+"package": "commons-lang_commons-lang",
+"version": "2.5",
+"path": "/tmp/jmeter-plugins-manager-1.11.jar8296132425104962714.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-22921",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-22919",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-36616",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-27982",
+"package": "nodejs",
+"version": "22.23.5-1nodesource1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"nodejs-upstream"
+]
+},
+{
+"cve": "CVE-2024-22020",
+"package": "nodejs",
+"version": "22.23.5-1nodesource1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"nodejs-upstream"
+]
+},
+{
+"cve": "CVE-2023-39329",
+"package": "openjpeg2",
+"version": "2.5.0-2ubuntu0.5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-37769",
+"package": "pixman",
+"version": "0.42.2-1build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-34462",
+"package": "io.netty_netty-handler",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-handler-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-34462",
+"package": "io.netty_netty-handler",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2021-37533",
+"package": "commons-net_commons-net",
+"version": "3.8.0",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/commons-net-3.8.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-112060",
+"package": "rtmpdump",
+"version": "2.4+20151223.gitfa8646d.1-2build7",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-6485",
+"package": "bootstrap",
+"version": "3.3.7",
+"path": "/root/.bzt/jmeter-taurus/5.5/bin/report-template/sbadmin2-1.0.7/bower_components/bootstrap/dist/js",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-9499",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59898",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-49844",
+"package": "org.apache.logging.log4j_log4j-api",
+"version": "2.17.2",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/log4j-api-2.17.2.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42217",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-144291",
+"package": "glob",
+"version": "10.5.0",
+"path": "/root/.bzt/selenium-taurus/mocha/node_modules/glob",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-override-mocha",
+"pending": [
+"r-gate"
+]
+},
+{
+"cve": "CVE-2026-144291",
+"package": "glob",
+"version": "13.0.6",
+"path": "/usr/lib/node_modules/npm/node_modules/glob",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-137196",
+"package": "glob",
+"version": "13.0.6",
+"path": "/usr/lib/node_modules/npm/node_modules/glob",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-118773",
+"package": "glob",
+"version": "13.0.6",
+"path": "/usr/lib/node_modules/npm/node_modules/glob",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-118773",
+"package": "glob",
+"version": "10.5.0",
+"path": "/root/.bzt/selenium-taurus/mocha/node_modules/glob",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-override-mocha",
+"pending": [
+"r-gate"
+]
+},
+{
+"cve": "CVE-2025-66034",
+"package": "fonttools",
+"version": "4.46.0-1build2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-1594",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-7055",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-55373",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-128987",
+"package": "dbus",
+"version": "1.14.10-4ubuntu4.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-128886",
+"package": "dbus",
+"version": "1.14.10-4ubuntu4.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-120749",
+"package": "dbus",
+"version": "1.14.10-4ubuntu4.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-114690",
+"package": "gcc-14",
+"version": "14.2.0-4ubuntu2~24.04.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-3359",
+"package": "gnuplot",
+"version": "6.0.0+dfsg1-1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-31181",
+"package": "gnuplot",
+"version": "6.0.0+dfsg1-1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-31180",
+"package": "gnuplot",
+"version": "6.0.0+dfsg1-1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-31179",
+"package": "gnuplot",
+"version": "6.0.0+dfsg1-1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-31178",
+"package": "gnuplot",
+"version": "6.0.0+dfsg1-1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-31176",
+"package": "gnuplot",
+"version": "6.0.0+dfsg1-1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-36618",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-36617",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-36613",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59890",
+"package": "setuptools",
+"version": "68.1.2-2ubuntu1.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-55059",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-18090",
+"package": "gdk-pixbuf",
+"version": "2.42.10+dfsg-3ubuntu3.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-137079",
+"package": "libvorbis",
+"version": "1.3.7-1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-110654",
+"package": "zvbi",
+"version": "0.2.42-2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2021-31879",
+"package": "wget",
+"version": "1.21.4-1ubuntu4.5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2019-8331",
+"package": "bootstrap",
+"version": "3.3.7",
+"path": "/root/.bzt/jmeter-taurus/5.5/bin/report-template/sbadmin2-1.0.7/bower_components/bootstrap/dist/js",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2018-20677",
+"package": "bootstrap",
+"version": "3.3.7",
+"path": "/root/.bzt/jmeter-taurus/5.5/bin/report-template/sbadmin2-1.0.7/bower_components/bootstrap/dist/js",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2018-20676",
+"package": "bootstrap",
+"version": "3.3.7",
+"path": "/root/.bzt/jmeter-taurus/5.5/bin/report-template/sbadmin2-1.0.7/bower_components/bootstrap/dist/js",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2018-14042",
+"package": "bootstrap",
+"version": "3.3.7",
+"path": "/root/.bzt/jmeter-taurus/5.5/bin/report-template/sbadmin2-1.0.7/bower_components/bootstrap/dist/js",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2018-14040",
+"package": "bootstrap",
+"version": "3.3.7",
+"path": "/root/.bzt/jmeter-taurus/5.5/bin/report-template/sbadmin2-1.0.7/bower_components/bootstrap/dist/js",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2016-10735",
+"package": "bootstrap",
+"version": "3.3.7",
+"path": "/root/.bzt/jmeter-taurus/5.5/bin/report-template/sbadmin2-1.0.7/bower_components/bootstrap/dist/js",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-70162",
+"package": "system.security.cryptography.pkcs",
+"version": "8.0.1",
+"path": "/usr/share/dotnet/sdk/8.0.426/DotnetTools/dotnet-format/dotnet-format.deps.json",
+"bucket": "Z",
+"category": "2",
+"label": "dotnet-no-servicing",
+"fix_type": "dotnet-sdk",
+"pending": [
+"dotnet-servicing"
+]
+},
+{
+"cve": "CVE-2026-67216",
+"package": "cjson",
+"version": "1.7.17-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-49844",
+"package": "org.apache.logging.log4j_log4j-core",
+"version": "2.17.2",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/log4j-core-2.17.2.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-34477",
+"package": "org.apache.logging.log4j_log4j-core",
+"version": "2.17.2",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/log4j-core-2.17.2.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-34380",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-127040",
+"package": "gnutls28",
+"version": "3.8.3-1.1ubuntu3.6",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-127039",
+"package": "gnutls28",
+"version": "3.8.3-1.1ubuntu3.6",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-124024",
+"package": "glibc",
+"version": "2.39-0ubuntu8.12",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-121758",
+"package": "glibc",
+"version": "2.39-0ubuntu8.12",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-121757",
+"package": "glibc",
+"version": "2.39-0ubuntu8.12",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-114691",
+"package": "gcc-14",
+"version": "14.2.0-4ubuntu2~24.04.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-11226",
+"package": "ch.qos.logback_logback-core",
+"version": "1.2.12",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/logback-core-1.2.12.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2024-12798",
+"package": "ch.qos.logback_logback-core",
+"version": "1.2.12",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/logback-core-1.2.12.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-48368",
+"package": "intel-mediasdk",
+"version": "22.5.4-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-42581",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-137073",
+"package": "libxml2",
+"version": "2.9.14+dfsg-1.3ubuntu3.10",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-30348",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59921",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-55480",
+"package": "cups",
+"version": "2.4.7-1.2ubuntu7.14",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-94282",
+"package": "libxi",
+"version": "2:1.8.1-1ubuntu0.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-83557",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-83557",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2024-35195",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-88386",
+"package": "libsndfile",
+"version": "1.2.2-1ubuntu5.24.04.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-70629",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-6844",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-61555",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59985",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59984",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59983",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-59183",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-19617",
+"package": "lvm2",
+"version": "2.03.16-3ubuntu3.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-112283",
+"package": "libbluray",
+"version": "1:1.3.4-1build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-112282",
+"package": "libbluray",
+"version": "1:1.3.4-1build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-111153",
+"package": "game-music-emu",
+"version": "0.6.3-7build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-111152",
+"package": "game-music-emu",
+"version": "0.6.3-7build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-102473",
+"package": "dash",
+"version": "0.5.12-6ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-59529",
+"package": "avahi",
+"version": "0.8-13ubuntu6.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-25193",
+"package": "io.netty_netty-common",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-25193",
+"package": "io.netty_netty-common",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-common-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-10911",
+"package": "libxslt",
+"version": "1.1.39-0exp1ubuntu0.24.04.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-47535",
+"package": "io.netty_netty-common",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-common-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2024-47535",
+"package": "io.netty_netty-common",
+"version": "4.1.77.Final",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/neo4j-java-driver-4.4.6.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-43114",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-39328",
+"package": "openjpeg2",
+"version": "2.5.0-2ubuntu0.5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2022-36313",
+"package": "file-type",
+"version": "3.9.0",
+"path": "/root/.bzt/newman/node_modules/file-type",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-override-newman",
+"pending": [
+"r-gate"
+]
+},
+{
+"cve": "CVE-2026-82522",
+"package": "jpeg-xl",
+"version": "0.7.0-10.2ubuntu6.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-66338",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-56438",
+"package": "libva",
+"version": "2.20.0-2ubuntu0.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-140006",
+"package": "minimatch",
+"version": "10.2.5",
+"path": "/usr/lib/node_modules/npm/node_modules/minimatch",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-internal",
+"pending": [
+"npm-lockfile"
+]
+},
+{
+"cve": "CVE-2026-140006",
+"package": "minimatch",
+"version": "9.0.9",
+"path": "/root/.bzt/selenium-taurus/mocha/node_modules/minimatch",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-override-mocha",
+"pending": [
+"r-gate"
+]
+},
+{
+"cve": "PRISMA-2022-0335",
+"package": "mocha",
+"version": "11.7.5",
+"path": "/root/.bzt/selenium-taurus/mocha/node_modules/mocha",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-90831",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-90830",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-90829",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-90801",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-86469",
+"package": "glib2.0",
+"version": "2.80.0-6ubuntu3.10",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-77310",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-77310",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-73508",
+"package": "io.netty_netty-codec-dns",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-dns-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-67217",
+"package": "cjson",
+"version": "1.7.17-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-61702",
+"package": "cups",
+"version": "2.4.7-1.2ubuntu7.14",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-50560",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-50020",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-48043",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-47244",
+"package": "io.netty_netty-codec-http2",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http2-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-44248",
+"package": "io.netty_netty-codec-mqtt",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-mqtt-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-41417",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-19032",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-19032",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-16768",
+"package": "gdk-pixbuf",
+"version": "2.42.10+dfsg-3ubuntu3.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-137072",
+"package": "libxml2",
+"version": "2.9.14+dfsg-1.3ubuntu3.10",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-137067",
+"package": "libxml2",
+"version": "2.9.14+dfsg-1.3ubuntu3.10",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-128085",
+"package": "go.opentelemetry.io/otel/trace",
+"version": "v1.46.0",
+"path": "/usr/bin/k6",
+"bucket": "Z",
+"category": "0",
+"label": "k6-internal",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-12216",
+"package": "duktape",
+"version": "2.7.0+tests-0ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-105946",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-103022",
+"package": "urwid",
+"version": "3.0.5",
+"path": "/usr/local/lib/python3.12/dist-packages/urwid-3.0.5.dist-info",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "python-requirements",
+"pending": []
+},
+{
+"cve": "CVE-2025-7700",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-25473",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-23085",
+"package": "nodejs",
+"version": "22.23.5-1nodesource1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"nodejs-upstream"
+]
+},
+{
+"cve": "CVE-2025-10256",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-36619",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-29025",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-6602",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-51074",
+"package": "json-path",
+"version": "2.7.0",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/json-path-2.7.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-38648",
+"package": "org.apache.xmlgraphics_batik-bridge",
+"version": "1.14",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/lets-plot-batik-2.2.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2022-38398",
+"package": "org.apache.xmlgraphics_batik-bridge",
+"version": "1.14",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/lets-plot-batik-2.2.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-16554",
+"package": "cjson",
+"version": "1.7.17-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-6845",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-40962",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-1686",
+"package": "io.pebbletemplates_pebble",
+"version": "3.2.1",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/pebble-3.2.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-90804",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-115819",
+"package": "glibc",
+"version": "2.39-0ubuntu8.12",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-0716",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-68161",
+"package": "org.apache.logging.log4j_log4j-core",
+"version": "2.17.2",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/log4j-core-2.17.2.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2025-0518",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-45221",
+"package": "intel-mediasdk",
+"version": "22.5.4-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-81893",
+"package": "gdk-pixbuf",
+"version": "2.42.10+dfsg-3ubuntu3.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-71497",
+"package": "org.jsoup_jsoup",
+"version": "1.21.1",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jsoup-1.21.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-137069",
+"package": "libxml2",
+"version": "2.9.14+dfsg-1.3ubuntu3.10",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-137068",
+"package": "libxml2",
+"version": "2.9.14+dfsg-1.3ubuntu3.10",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-48175",
+"package": "libavif",
+"version": "1.0.4-1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-48174",
+"package": "libavif",
+"version": "1.0.4-1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-90802",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-71212",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-18508",
+"package": "tar",
+"version": "1.35+dfsg-3ubuntu0.4",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-18477",
+"package": "tar",
+"version": "1.35+dfsg-3ubuntu0.4",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-137078",
+"package": "libvorbis",
+"version": "1.3.7-1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2022-44730",
+"package": "org.apache.xmlgraphics_batik-script",
+"version": "1.14",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/lets-plot-batik-2.2.1.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-87875",
+"package": "cups",
+"version": "2.4.7-1.2ubuntu7.14",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-112061",
+"package": "rtmpdump",
+"version": "2.4+20151223.gitfa8646d.1-2build7",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-109828",
+"package": "libsndfile",
+"version": "1.2.2-1ubuntu5.24.04.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-105924",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-10028",
+"package": "glib-networking",
+"version": "2.80.0-1build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-4035",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-47554",
+"package": "commons-io_commons-io",
+"version": "2.11.0",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/commons-io-2.11.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-125709",
+"package": "gcc-14",
+"version": "14.2.0-4ubuntu2~24.04.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-8643",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-0864",
+"package": "python3.12",
+"version": "3.12.3-1ubuntu0.18",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-45536",
+"package": "io.netty_netty-transport-native-epoll",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-transport-native-epoll-4.1.92.Final-linux-x86_64.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-102474",
+"package": "dash",
+"version": "0.5.12-6ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-50007",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-3634",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-3633",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-3632",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-126765",
+"package": "glibc",
+"version": "2.39-0ubuntu8.12",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-124851",
+"package": "libzstd",
+"version": "1.5.5+dfsg2-2build1.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-115456",
+"package": "gcc-14",
+"version": "14.2.0-4ubuntu2~24.04.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-100290",
+"package": "glibc",
+"version": "2.39-0ubuntu8.12",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-91780",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-91779",
+"package": "binutils",
+"version": "2.42-4ubuntu2.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-137081",
+"package": "flac",
+"version": "1.4.3+ds-2.1ubuntu2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-31047",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-47169",
+"package": "intel-mediasdk",
+"version": "22.5.4-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-15037",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-66382",
+"package": "expat",
+"version": "2.6.1-2ubuntu0.8",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-22018",
+"package": "nodejs",
+"version": "22.23.5-1nodesource1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"nodejs-upstream"
+]
+},
+{
+"cve": "CVE-2026-78253",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-6879",
+"package": "python3.12",
+"version": "3.12.3-1ubuntu0.18",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-107157",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-82292",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-14575",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-107479",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-103645",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-116337",
+"package": "qtbase-opensource-src",
+"version": "5.15.13+dfsg-1ubuntu1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "GO-2026-6278",
+"package": "github.com/gorilla/websocket",
+"version": "v1.5.3",
+"path": "/usr/bin/k6",
+"bucket": "Z",
+"category": "0",
+"label": "k6-internal",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-9672",
+"package": "libgd2",
+"version": "2.3.3-9ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-55869",
+"package": "srt",
+"version": "1.5.3-1build2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-55868",
+"package": "srt",
+"version": "1.5.3-1build2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-54920",
+"package": "openexr",
+"version": "3.1.5-5.1build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-54435",
+"package": "mbedtls",
+"version": "2.28.8-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-142502",
+"package": "libheif",
+"version": "1.17.6-1ubuntu4.10",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-142496",
+"package": "libheif",
+"version": "1.17.6-1ubuntu4.10",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-132857",
+"package": "flac",
+"version": "1.4.3+ds-2.1ubuntu2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-132199",
+"package": "flac",
+"version": "1.4.3+ds-2.1ubuntu2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-45927",
+"package": "slang2",
+"version": "2.3.3-3ubuntu0.1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-58056",
+"package": "io.netty_netty-codec-http",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-codec-http-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2018-6952",
+"package": "patch",
+"version": "2.7.6-7build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2018-1000520",
+"package": "mbedtls",
+"version": "2.28.8-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2022-4055",
+"package": "xdg-utils",
+"version": "1.1.3-4.1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-5574",
+"package": "xorg-server",
+"version": "2:21.1.12-1ubuntu1.9",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-50613",
+"package": "libsndfile",
+"version": "1.2.2-1ubuntu5.24.04.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-10524",
+"package": "wget",
+"version": "1.21.4-1ubuntu4.5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2018-18064",
+"package": "cairo",
+"version": "1.18.0-3build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2018-10126",
+"package": "libjpeg-turbo",
+"version": "2.1.5-2ubuntu2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-9901",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-3099",
+"package": "libsoup3",
+"version": "3.4.4-5ubuntu0.11",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-50422",
+"package": "cairo",
+"version": "1.18.0-3build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-31177",
+"package": "gnuplot",
+"version": "6.0.0+dfsg1-1ubuntu3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2021-45261",
+"package": "patch",
+"version": "2.7.6-7build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2017-7475",
+"package": "cairo",
+"version": "1.18.0-3build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-22693",
+"package": "harfbuzz",
+"version": "8.3.0-2build2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-56226",
+"package": "libsndfile",
+"version": "1.2.2-1ubuntu5.24.04.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-52616",
+"package": "avahi",
+"version": "0.8-13ubuntu6.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2024-52615",
+"package": "avahi",
+"version": "0.8-13ubuntu6.2",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-16599",
+"package": "wget",
+"version": "1.21.4-1ubuntu4.5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-56289",
+"package": "patch",
+"version": "2.7.6-7build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-56288",
+"package": "patch",
+"version": "2.7.6-7build3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-47282",
+"package": "intel-mediasdk",
+"version": "22.5.4-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2023-46122",
+"package": "org.scala-sbt_io_2.13",
+"version": "1.8.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/io_2.13-1.8.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-22656",
+"package": "intel-mediasdk",
+"version": "22.5.4-1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-54696",
+"package": "json",
+"version": "2.9.1",
+"path": "/usr/local/rbenv/versions/3.4.13/lib/ruby/gems/3.4.0/specifications/default",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "ruby-gem",
+"pending": []
+},
+{
+"cve": "CVE-2026-105712",
+"package": "gnupg2",
+"version": "2.4.4-2ubuntu17.6",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2025-12343",
+"package": "ffmpeg",
+"version": "7:6.1.1-3ubuntu5",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "0",
+"label": "ubuntu-esm",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2022-33879",
+"package": "org.apache.tika_tika-core",
+"version": "1.28.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/tika-core-1.28.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-42578",
+"package": "io.netty_netty-handler-proxy",
+"version": "4.1.92.Final",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/netty-handler-proxy-4.1.92.Final.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-40228",
+"package": "systemd",
+"version": "255.4-1ubuntu8.19",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-10532",
+"package": "ch.qos.logback_logback-core",
+"version": "1.2.12",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/logback-core-1.2.12.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2023-47466",
+"package": "taglib",
+"version": "1.13.1-1build1",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-24001",
+"package": "diff",
+"version": "7.0.0",
+"path": "/root/.bzt/selenium-taurus/mocha/node_modules/diff",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "npm-override-mocha",
+"pending": [
+"r-gate"
+]
+},
+{
+"cve": "CVE-2025-66453",
+"package": "rhino",
+"version": "1.7.14",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/rhino-1.7.14.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2024-12801",
+"package": "ch.qos.logback_logback-core",
+"version": "1.2.12",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/logback-core-1.2.12.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-1703",
+"package": "python-pip",
+"version": "24.0+dfsg-1ubuntu1.3",
+"path": "/var/lib/dpkg/status",
+"bucket": "Z",
+"category": "none",
+"label": "no-released-patch",
+"fix_type": null,
+"pending": [
+"ubuntu-feed"
+]
+},
+{
+"cve": "CVE-2026-1225",
+"package": "ch.qos.logback_logback-core",
+"version": "1.2.12",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/logback-core-1.2.12.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-9828",
+"package": "ch.qos.logback_logback-core",
+"version": "1.2.12",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/logback-core-1.2.12.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "GHSA-xmj3-9gf7-h52w",
+"package": "setuptools",
+"version": "80.10.2",
+"path": "/usr/local/lib/python3.12/dist-packages/setuptools-80.10.2.dist-info",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "python-requirements",
+"pending": []
+},
+{
+"cve": "CVE-2026-59890",
+"package": "setuptools",
+"version": "80.10.2",
+"path": "/usr/local/lib/python3.12/dist-packages/setuptools-80.10.2.dist-info",
+"bucket": "X",
+"category": "3",
+"label": null,
+"fix_type": "python-requirements",
+"pending": []
+},
+{
+"cve": "CVE-2026-54515",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-54515",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-54514",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-54514",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-54513",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-54513",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-54512",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.15.0",
+"path": "/root/.bzt/gatling-taurus/3.9.5/lib/jackson-databind-2.15.0.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+},
+{
+"cve": "CVE-2026-54512",
+"package": "com.fasterxml.jackson.core_jackson-databind",
+"version": "2.13.3",
+"path": "/root/.bzt/jmeter-taurus/5.5/lib/jackson-databind-2.13.3.jar",
+"bucket": "Z",
+"category": "1",
+"label": "jmeter-gatling",
+"fix_type": null,
+"pending": []
+}
+]
